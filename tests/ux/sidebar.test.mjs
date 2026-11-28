@@ -8355,8 +8355,10 @@ test("a slow trackpad scroll up mid-answer stays put: wheel events a frame, unde
     }
   `);
   // Under 40 px between two drawings, 0.1 s apart (the mock's words): 20
-  // events go less than 100 px with nothing drawing.
-  assert.ok(out.idle >= 40 && out.idle < 100, `with nothing drawing, 20 events move the view up, less than 40 px in 6 frames: ${out.idle} px`);
+  // events go less than 100 px with nothing drawing. A pixel delta scrolls
+  // 1 to 1 on a Mac and 2 to 1 on Linux, so 40 px there and 80 px here; the
+  // floor leaves the Mac room.
+  assert.ok(out.idle >= 30 && out.idle < 100, `with nothing drawing, 20 events move the view up, less than 40 px in 6 frames: ${out.idle} px`);
   assert.ok(out.streaming.up >= out.idle * 2.5, `as the answer streams, 60 events move the view up as far: ${out.streaming.up} px, ${out.idle} px for 20 with nothing drawing`);
   assert.deepEqual({ stayed: out.streaming.stayed, atEnd: out.streaming.atEnd }, { stayed: 0, atEnd: false }, "and it stays there as the answer goes on");
   assert.equal(out.back, true, "scrolled back down to the end, the view keeps to it again as the answer goes on");
@@ -8364,7 +8366,7 @@ test("a slow trackpad scroll up mid-answer stays put: wheel events a frame, unde
 
 // What the chat keeps of a wheel scroll up, a task another agent drives keeps
 // too: its view took each new step at its end by position alone.
-test("a task another agent drives keeps a small wheel scroll up too: a new step keeps its view at its end, and after the user's wheel up of about 20 px, under 40 px from the end, the next step leaves the view where they put it", async () => {
+test("a task another agent drives keeps a small wheel scroll up too: a new step keeps its view at its end, and after the user's wheel up of a few pixels, under 40 px from the end, the next step leaves the view where they put it", async () => {
   const { id } = await h.createSpace({ name: `UI wheel ${run}`, source: { terminal: "laptop/t5x", agent: "Claude Code" } });
   const goto = n => h.call("page.goto", { space: id, page: "p1", url: `${www()}/zen-ux/hidden.html?wheel=${n}` });
   // The task's view once it shows `n` steps. Opening the task it shows
@@ -8406,7 +8408,10 @@ test("a task another agent drives keeps a small wheel scroll up too: a new step 
       41,
       `
       const kept = atEnd();
-      await wheel(-2, 5);
+      // Six events of 2 px: 12 px on a Mac, where a pixel delta scrolls 1 to
+      // 1, and 24 px on Linux, at 2 to 1. Either way under the panel's 40 px
+      // and well clear of atEnd's 2 px.
+      await wheel(-2, 6);
       return { kept, top: m.scrollTop, fromEnd: Math.round(m.scrollHeight - m.clientHeight - m.scrollTop) };
     `
     );
@@ -8414,7 +8419,7 @@ test("a task another agent drives keeps a small wheel scroll up too: a new step 
     const after = await view(42, `return { moved: Math.round(arg.top - m.scrollTop), atEnd: atEnd() };`, { top: nudged.top });
     assert.deepEqual(first, { scrollable: true, atEnd: true }, "the task's steps fill more than its view, which is at its end");
     assert.equal(nudged.kept, true, "a new step keeps the view at its end");
-    assert.ok(nudged.fromEnd > 10 && nudged.fromEnd < 40, `the wheel took the view up, under 40 px from the end: ${nudged.fromEnd} px`);
+    assert.ok(nudged.fromEnd >= 6 && nudged.fromEnd < 40, `the wheel took the view up, at least 6 px and under 40 px from the end: ${nudged.fromEnd} px`);
     assert.deepEqual(after, { moved: 0, atEnd: false }, "the next step leaves the view where the user put it");
   } finally {
     await h.call("spaces.finish", { space: id, keep: [] });
