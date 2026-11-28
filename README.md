@@ -113,6 +113,26 @@ less install.sh
 bash install.sh             # or later: bash install.sh --uninstall
 ```
 
+**Going back to an earlier release.** First read the later releases'
+notes, since you give up what they fixed. Let running tasks finish, and
+resume any task your agent handed you: a task a later release saved comes
+back with only what the earlier one knows. Then quit Zen and run that
+release's installer, as here for 0.1.10:
+
+```bash
+curl -fsSL https://github.com/zhuconv/zenius/releases/download/v0.1.10/install.sh | bash
+```
+
+It installs that release as an update would, whatever version you have
+now. It checks the release's SHA-256, leaves your profile alone while Zen
+has it open, and backs up each profile file it replaces under
+`~/.zenius/backups/`. With a sandboxed `zenius`, run it with Node 24 first
+on PATH, as for an update. These stay: the working folder with its files,
+`~/.zenius/config.json`, and a sandboxed `zenius` with its `--read-dir`. A
+release before 0.1.6 has no working folder and leaves the folder and
+`config.json` alone. Then open Zen and run `zenius doctor`. To return to
+the latest, run 1.1's command again.
+
 **1.2 Let your agent set it up**
 
 Paste this into Claude Code or Codex:
