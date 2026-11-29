@@ -260,7 +260,7 @@ These checks change nothing:
 
 ```bash
 node --version                                  # v22.3 or later
-/opt/homebrew/opt/node@24/bin/node --version    # v24.x
+"$(brew --prefix node@24)/bin/node" --version   # v24.x
 ls /Applications/Zen.app/Contents/Resources/config.js
 P=~/Library/"Application Support"/zen/Profiles/"<profile>"
 ls "$P"/chrome/utils/boot.sys.mjs
@@ -276,6 +276,9 @@ Two Nodes:
 - **The PATH's Node** is the one the user's agents run `zenius` with. The
   installed CLI needs 22.3 or later (checked on 22.3.0 and 23.5).
 - **Homebrew's Node 24** builds the CLI in steps 1 and 2.
+  `brew --prefix node@24` prints its folder: `/opt/homebrew/opt/node@24`
+  on Apple silicon, `/usr/local/opt/node@24` on Intel. The commands below
+  put its `bin` first with `PATH="$(brew --prefix node@24)/bin:$PATH"`.
 
 The sidebar's agents: installed from a release (below), without a
 `config.json` of the user's own (see "The agent's sidebar" above), the
@@ -367,7 +370,7 @@ address of the release's `install.sh` asset, on the release's page; the
 README's install line has the latest release's.
 
 ```bash
-curl -fsSL <install.sh URL> | PATH=/opt/homebrew/opt/node@24/bin:$PATH bash -s -- --sandbox --read-dir ~/Downloads --disable-ipv6
+curl -fsSL <install.sh URL> | PATH="$(brew --prefix node@24)/bin:$PATH" bash -s -- --sandbox --read-dir ~/Downloads --disable-ipv6
 ```
 
 Expect, with `<version>` the release's version and `<commit>` its commit:
@@ -425,7 +428,7 @@ quit Zen, as in "Updating later" step 3. With zenius installed,
 release's line without the choices:
 
 ```bash
-curl -fsSL <the newer release's install.sh URL> | PATH=/opt/homebrew/opt/node@24/bin:$PATH bash -s
+curl -fsSL <the newer release's install.sh URL> | PATH="$(brew --prefix node@24)/bin:$PATH" bash -s
 ```
 
 Expect the lines above, with these changes:
@@ -469,7 +472,7 @@ git fetch -q origin
 git checkout -q --detach <commit>
 git log --oneline -1               # shows <commit>
 git status --short                 # prints nothing
-(cd sdk && PATH=/opt/homebrew/opt/node@24/bin:$PATH npm ci --prefer-offline --no-audit --no-fund)
+(cd sdk && PATH="$(brew --prefix node@24)/bin:$PATH" npm ci --prefer-offline --no-audit --no-fund)
 ```
 
 `npm ci` installs the SDK's build tools (about 36 MB), which
@@ -496,7 +499,7 @@ links and the PATH apply to both.
 First the dry run, again with Node 24 in front:
 
 ```bash
-PATH=/opt/homebrew/opt/node@24/bin:$PATH scripts/install-cli.sh --skill --dry-run
+PATH="$(brew --prefix node@24)/bin:$PATH" scripts/install-cli.sh --skill --dry-run
 ```
 
 Expect these lines, and no others (with `/Users/<user>` for `~`):
@@ -527,7 +530,7 @@ Then install, and check the CLI with the PATH's Node, as agents will run
 it:
 
 ```bash
-PATH=/opt/homebrew/opt/node@24/bin:$PATH scripts/install-cli.sh --skill
+PATH="$(brew --prefix node@24)/bin:$PATH" scripts/install-cli.sh --skill
 command -v zenius                  # ~/.local/bin/zenius
 zenius --version                   # zenius <version> (protocol 1)
 for s in ~/.claude/skills/zenius/SKILL.md ~/.agents/skills/zenius/SKILL.md; do
@@ -609,8 +612,9 @@ Run this install instead of the plain one above.
 `--sandbox` makes `~/.local/bin/zenius` a launcher, a file instead of a link,
 so every `zenius` command an agent runs is sandboxed: `sandbox-exec` with the
 profile in `~/.zenius/cli/sdk/sandbox/zenius.sb`, and Node's permission model
-inside it. Agents then run Homebrew's Node 24,
-`/opt/homebrew/opt/node@24/bin/node`, not the PATH's Node.
+inside it. Agents then run Homebrew's Node 24
+(`/opt/homebrew/opt/node@24/bin/node` on Apple silicon,
+`/usr/local/opt/node@24/bin/node` on Intel), not the PATH's Node.
 
 A script that `zenius nodejs` runs can then:
 
@@ -664,7 +668,7 @@ Checked on the Mac:
 First the dry run, with Node 24 in front:
 
 ```bash
-PATH=/opt/homebrew/opt/node@24/bin:$PATH scripts/install-cli.sh --skill --sandbox --read-dir ~/Downloads --dry-run
+PATH="$(brew --prefix node@24)/bin:$PATH" scripts/install-cli.sh --skill --sandbox --read-dir ~/Downloads --dry-run
 ```
 
 `--read-dir ~/Downloads` lets scripts read the Downloads folder, for
@@ -693,7 +697,8 @@ would link ~/.claude/skills/zenius -> ~/.zenius/cli/skill/zenius
 would link ~/.agents/skills/zenius -> ~/.zenius/cli/skill/zenius
 ```
 
-The printed launcher names this Mac's paths in these lines:
+The printed launcher names this Mac's paths in these lines (on an Intel
+Mac, `NODE` is `/usr/local/opt/node@24/bin/node`):
 
 ```
     CLI='/Users/<user>/.zenius/cli'
@@ -722,7 +727,7 @@ For a working folder other than `~/zenius-files`, add `--working-dir
 Then install and check:
 
 ```bash
-PATH=/opt/homebrew/opt/node@24/bin:$PATH scripts/install-cli.sh --skill --sandbox --read-dir ~/Downloads
+PATH="$(brew --prefix node@24)/bin:$PATH" scripts/install-cli.sh --skill --sandbox --read-dir ~/Downloads
 command -v zenius                  # ~/.local/bin/zenius
 zenius --version                   # zenius <version> (protocol 1, sandboxed)
 ```
@@ -744,7 +749,7 @@ With the sandbox, later steps change:
   as above, for the full check step 6 describes:
 
   ```bash
-  PATH=/opt/homebrew/opt/node@24/bin:$PATH node ~/.zenius/cli/sdk/bin/zenius doctor
+  PATH="$(brew --prefix node@24)/bin:$PATH" node ~/.zenius/cli/sdk/bin/zenius doctor
   ```
 
 - **Step 7** runs as written.
@@ -753,14 +758,14 @@ With the sandbox, later steps change:
   `note     ~/.local/bin/zenius is the sandboxed launcher, and this install
   keeps it (--no-sandbox makes it a link again)`.
 - **Homebrew upgrades.** `brew upgrade node@24` leaves zenius working: the
-  launcher follows `/opt/homebrew/opt/node@24` at each start. If that path
-  goes away, or stops being Node 24, every `zenius` command fails with
+  launcher follows Homebrew's `opt/node@24` link at each start. If that
+  link goes away, or stops being Node 24, every `zenius` command fails with
   `zenius (sandboxed): … reinstall with scripts/install-cli.sh --sandbox`.
   Then rerun this install.
 
 To undo the sandbox:
 
-- **Back to the plain CLI:** `PATH=/opt/homebrew/opt/node@24/bin:$PATH
+- **Back to the plain CLI:** `PATH="$(brew --prefix node@24)/bin:$PATH"
   scripts/install-cli.sh --skill --no-sandbox`. It prints
   `updated  ~/.local/bin/zenius -> ~/.zenius/cli/sdk/bin/zenius (was the
   sandboxed launcher)`.
@@ -982,7 +987,7 @@ reach the self-check (EPERM). …`. So run the installed CLI directly, with
 Node 24 in front, as for doctor's full check:
 
 ```bash
-PATH=/opt/homebrew/opt/node@24/bin:$PATH node ~/.zenius/cli/sdk/bin/zenius selfcheck
+PATH="$(brew --prefix node@24)/bin:$PATH" node ~/.zenius/cli/sdk/bin/zenius selfcheck
 ```
 
 First ask the user to switch to another app, the terminal for example,
@@ -1411,7 +1416,7 @@ backups, and the Agents Space's tasks, which come back after the restart.
    the launcher and `~/.zenius/config.json`.
 
    ```bash
-   PATH=/opt/homebrew/opt/node@24/bin:$PATH scripts/install-cli.sh --skill
+   PATH="$(brew --prefix node@24)/bin:$PATH" scripts/install-cli.sh --skill
    ```
 
    With the sandboxed CLI, expect:
