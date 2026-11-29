@@ -422,12 +422,46 @@ export function describeHitTarget(element) {
       return name ? `dialog "${name.replaceAll('"', '\\"')}"` : "dialog";
     }
   }
+  return describeElement(element);
+}
+
+/** `<tag id="…" role="…" href="…">`: the element itself, wherever it is. */
+function describeElement(element) {
   const quote = (value, max) => String(value).slice(0, max).replaceAll('"', "&quot;");
   const tag = String(element.tagName || "unknown").toLowerCase();
   const id = element.id ? ` id="${quote(element.id, 80)}"` : "";
   const role = element.getAttribute?.("role") ? ` role="${quote(element.getAttribute("role"), 80)}"` : "";
   const href = tag === "a" && element.hasAttribute?.("href") ? ` href="${quote(element.getAttribute("href"), 120)}"` : "";
   return `<${tag}${id}${role}${href}>`;
+}
+
+/** Does `element` compute pointer-events: none? */
+function takesNoPointerEvents(element) {
+  try {
+    return element?.nodeType === 1 && element.ownerDocument.defaultView.getComputedStyle(element).pointerEvents === "none";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The element whose pointer-events: none `el` computes, or null when `el`
+ * takes pointer events. The property is inherited, so that's the topmost of
+ * `el` and its composed ancestors that computes none, below the first that
+ * doesn't: `el` itself when none of them does.
+ *
+ * @param {Element} el
+ * @returns {Element|null}
+ */
+export function pointerEventsOffAt(el) {
+  if (!takesNoPointerEvents(el)) {
+    return null;
+  }
+  let source = el;
+  for (let parent = composedParent(el); parent && takesNoPointerEvents(parent); parent = composedParent(parent)) {
+    source = parent;
+  }
+  return source;
 }
 
 // ---------------------------------------------------------------- resolver filter
@@ -439,13 +473,31 @@ export function describeHitTarget(element) {
  * the element it doesn't cover, or force this one, where the cover gets the
  * event as it would get a user's. `end`: a drag's "source" or "target".
  *
- * @returns {{text: string, data: {cover: string, position: {x: number, y: number}, end?: string}}}
+ * An element that computes pointer-events: none is never the hit, so what
+ * the hit test finds there, often the dialog or panel the element is in,
+ * covers nothing: the page turned the element's input off. That error names
+ * the element that set it (`noPointerEvents`) instead, since closing the
+ * "cover" would close the element's own dialog, and no point of it, forced
+ * or not, gets the event.
+ *
+ * @returns {{text: string, data: {cover: string, position: {x: number, y: number}, end?: string, noPointerEvents?: string}}}
  */
 export function coveredAt(el, point, interceptor, end) {
   const rect = el.getBoundingClientRect();
   const position = { x: Math.round(point.x - rect.x), y: Math.round(point.y - rect.y) };
   const cover = describeHitTarget(interceptor);
   const which = end ? `the ${end}` : "the element";
+  const off = pointerEventsOffAt(el);
+  if (off) {
+    const source = describeElement(off);
+    return {
+      text:
+        `${which} takes no pointer events: the page set pointer-events: none on ${off === el ? "it" : `its ancestor ${source}`},` +
+        ` so input at its point (${position.x}, ${position.y}) from its top left reaches ${cover};` +
+        ` ${which} is ${Math.round(rect.width)} x ${Math.round(rect.height)}`,
+      data: { cover, position, noPointerEvents: source, ...(end ? { end } : {}) },
+    };
+  }
   return {
     text:
       `${cover} intercepts pointer events at ${which}'s point (${position.x}, ${position.y}) from its top left;` +

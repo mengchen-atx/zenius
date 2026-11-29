@@ -859,6 +859,14 @@ each of a selector's matches too; `options.force: true` skips the check:
 the events go to whatever is at the point, the cover too, as a user's
 would.
 
+A target that computes `pointer-events: none`, set on it or inherited
+from an ancestor, never takes the point: what the hit test finds there,
+often the dialog the target is in, covers nothing. That action fails with
+`ZEN_NOT_ACTIONABLE` (`data.reason: "no_pointer_events"`), whose message
+and `data.noPointerEvents` (`<tag id role href>`) name the element that
+set it, with the rest of `data` as for `"covered"`. A forced action's
+events go to what's behind it, as a user's click would.
+
 - **A middle click on a link** (an action with `button: "middle"`, or
   `page.mouse`) opens the link as a new page of the task, in the
   background, listed in `popups`, as Ego's does. Firefox's own handling
@@ -1505,7 +1513,7 @@ ZEN_PROFILE_NOT_FOUND       ZEN_PAGE_NOT_FOUND          ZEN_PAGE_BUDGET_REACHED
 ZEN_PAGE_UNRESPONSIVE       ZEN_PAGE_EVALUATION_TIMED_OUT (data.executionStopped, data.mayHaveLateEffects)
 ZEN_NAVIGATION_FAILED       ZEN_TIMEOUT                 ZEN_SNAPSHOT_FAILED
 ZEN_REF_STALE               ZEN_REF_NOT_FOUND           ZEN_SELECTOR_NOT_FOUND
-ZEN_SELECTOR_AMBIGUOUS      ZEN_NOT_ACTIONABLE (data.reason: hidden|disabled|covered|detached)
+ZEN_SELECTOR_AMBIGUOUS      ZEN_NOT_ACTIONABLE (data.reason: hidden|disabled|covered|no_pointer_events|detached)
 ZEN_DIALOG_NOT_FOUND        ZEN_DOWNLOAD_FAILED
 ```
 
@@ -1527,6 +1535,7 @@ ZEN_DIALOG_NOT_FOUND        ZEN_DOWNLOAD_FAILED
 - `ZEN_FILE_CHOOSER_OPENED` (the input layer): the action opened a file chooser nobody waited for; it was cancelled before any dialog showed.
 - `ZEN_FILE_CHOOSER_TIMEOUT` (the input layer): `page.waitForFileChooser` timed out.
 - `ZEN_NOT_ACTIONABLE` (the input layer) with `data.reason: "covered"`: `data.cover`, `data.position`, and `data.end` for a drag ("Actions" above).
+- `ZEN_NOT_ACTIONABLE` (the input layer) with `data.reason: "no_pointer_events"`: the target computes `pointer-events: none`; `data.noPointerEvents` names the element that set it, the target or an ancestor, and `data.cover`, `data.position` and `data.end` are as for `"covered"` ("Actions" above).
 - `ZEN_NOT_ACTIONABLE` (the input layer) with `data.reason: "disabled"`:
   - `data.hint` comes from zenius's state, never from the page, and the message says it in a sentence: `"emulateFocus"` where the tab has no focus and the task doesn't emulate it (`spaces.emulateFocus`), and `"handOff"` on a grant page ("Focus emulation" above).
   - `data.description` is the page's own description of the control: `aria-describedby`'s text, else `aria-description`, else `title`. It ends the message, behind `The page's own words for it:`, on one line, with quote marks as apostrophes and at most 120 characters, and nothing of zenius's follows it.

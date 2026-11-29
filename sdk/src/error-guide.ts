@@ -176,7 +176,7 @@ export const CODE_GUIDE: Record<string, CodeGuide> = {
     next: "Make the target unique: a ref from snapshot(), a role with its name, or nth.",
   },
   ZEN_NOT_ACTIONABLE: {
-    what: "The element can't take the action: it's hidden, disabled, covered or not editable (data.reason). A disabled one's error may add zenius's hint (data.hint) and, last, the page's own words for it (data.description).",
+    what: "The element can't take the action: it's hidden, disabled, covered, cut off from the pointer by the page (pointer-events: none) or not editable (data.reason). A disabled one's error may add zenius's hint (data.hint) and, last, the page's own words for it (data.description).",
     next: "Wait for it to be ready, close what covers it, or act on the element the message names; snapshot() shows the page as it is.",
   },
   ZEN_DIALOG_NOT_FOUND: {
@@ -379,6 +379,9 @@ const COVERED_NEXT =
   "Close or use what covers it first, such as a banner's button; or act at a point of the element it doesn't cover, with position (x and y from its top left); or, when it's the page's own layer over the element, as on a game board or a map, act at that point anyway with force: the cover takes the event, as it would a user's.";
 const COVERED_DRAG_NEXT =
   "Close or use what covers it first; or drag from or to a point of that end it doesn't cover, with that end's position (x and y from its top left); or, when it's the page's own layer, as on a game board, drag there anyway with force: the cover takes the events, as it would a user's.";
+/** pointer-events: none on the target: nothing covers it, and no point of it, forced or not, gets the event. */
+const NO_POINTER_EVENTS_NEXT =
+  "Nothing covers it: the page has turned its clicks off, as some do while busy or after a step, and a user's click there would miss it too, so force won't help. Wait and try again, or close and reopen the dialog or menu it's in, then look again.";
 
 /** waitForControl ran out while the user still has control (its data names the ownership). */
 const STILL_THE_USERS =
@@ -568,6 +571,8 @@ export function nextStep(code: string, fullMessage: string, data?: Record<string
           ? NO_RESPONSE_NEXT
           : code === "ZEN_NOT_ACTIONABLE" && data?.reason === "covered"
           ? (data.end === "source" || data.end === "target" ? COVERED_DRAG_NEXT : COVERED_NEXT)
+          : code === "ZEN_NOT_ACTIONABLE" && data?.reason === "no_pointer_events"
+          ? NO_POINTER_EVENTS_NEXT
           : code === "ZEN_BROWSER_UNAVAILABLE" && (data?.errno === "EPERM" || data?.errno === "EACCES")
             ? SANDBOX_BLOCKED_NEXT
             : undefined;

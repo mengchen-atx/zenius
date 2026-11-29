@@ -713,6 +713,7 @@ const REASONS = [
   [/detached from the DOM|no browsing context|is not connected/, "detached"],
   [/is disabled/, "disabled"],
   [/intercepts pointer events/, "covered"],
+  [/takes no pointer events/, "no_pointer_events"],
   [/hidden or inert|zero-sized|display: none|visibility: hidden|no actionable point|not visible/, "hidden"],
 ];
 

@@ -4029,3 +4029,57 @@ test("a covered target's error names what covers it and the point, as position g
   await page.dragAndDrop("#dsource", "#dtarget", { sourcePosition: { x: 5, y: 5 } });
   assert.ok((await events()).includes("mousedown:dsource"), "a source point the cover doesn't reach takes the press");
 });
+
+test("a target the page cut off from the pointer says so: pointer-events none on it or an ancestor, never the dialog it's in as a cover", async () => {
+  const page = await homePage();
+  await page.evaluate(() => {
+    // As a sharing dialog may leave its people list after a send: the list's
+    // scroll container takes pointer-events: none, and its rows and buttons
+    // inherit it, so the hit test finds the dialog behind them.
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<div id="pdialog" role="dialog" aria-modal="true" aria-label="Share this page"
+            style="position:fixed;left:50px;top:50px;width:400px;height:300px;z-index:20;background:#fff">
+         <div id="plist" role="list" style="pointer-events:none;height:200px;overflow:auto">
+           <div role="listitem"><button id="pcopy" style="width:200px;height:40px;border:0;padding:0">Copy link</button></div>
+         </div>
+       </div>`
+    );
+    window.__clicks = [];
+    document.addEventListener("click", e => window.__clicks.push(e.target.id || e.target.localName));
+  });
+  const clicks = () => page.evaluate(() => window.__clicks.splice(0));
+  const failed = promise => promise.then(() => null, e => e);
+
+  const click = await failed(page.click("#pcopy", { timeout: 500 }));
+  assert.equal(click?.code, "ZEN_NOT_ACTIONABLE", click?.message);
+  assert.deepEqual(
+    click.data && { reason: click.data.reason, noPointerEvents: click.data.noPointerEvents, cover: click.data.cover, position: click.data.position },
+    { reason: "no_pointer_events", noPointerEvents: '<div id="plist" role="list">', cover: 'dialog "Share this page"', position: { x: 100, y: 20 } }
+  );
+  assert.match(
+    click.message,
+    /the element takes no pointer events: the page set pointer-events: none on its ancestor <div id="plist" role="list">, so input at its point \(100, 20\) from its top left reaches dialog "Share this page"; the element is 200 x 40/
+  );
+  assert.doesNotMatch(click.message, /intercepts pointer events/);
+  // Forced, the click lands behind it, as a user's would.
+  await page.click("#pcopy", { force: true });
+  assert.ok(!(await clicks()).includes("pcopy"), "a forced click reaches what's behind");
+
+  // Set on the target itself.
+  await page.evaluate(() => {
+    document.getElementById("plist").style.pointerEvents = "";
+    document.getElementById("pcopy").style.pointerEvents = "none";
+  });
+  const own = await failed(page.hover("#pcopy", { timeout: 500 }));
+  assert.equal(own?.data?.reason, "no_pointer_events", own?.message);
+  assert.equal(own.data.noPointerEvents, '<button id="pcopy">');
+  assert.match(own.message, /the page set pointer-events: none on it, so input/);
+
+  // Once the page turns it back on, the click goes through.
+  await page.evaluate(() => {
+    document.getElementById("pcopy").style.pointerEvents = "";
+  });
+  await page.click("#pcopy");
+  assert.ok((await clicks()).includes("pcopy"), "the click reaches the button");
+});

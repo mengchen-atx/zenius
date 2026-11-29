@@ -177,7 +177,7 @@ Next: Make the target unique: a ref from snapshot(), a role with its name, or nt
 
 ### ZEN_NOT_ACTIONABLE
 
-The element can't take the action: it's hidden, disabled, covered or not editable (data.reason). A disabled one's error may add zenius's hint (data.hint) and, last, the page's own words for it (data.description).
+The element can't take the action: it's hidden, disabled, covered, cut off from the pointer by the page (pointer-events: none) or not editable (data.reason). A disabled one's error may add zenius's hint (data.hint) and, last, the page's own words for it (data.description).
 
 Next: Wait for it to be ready, close what covers it, or act on the element the message names; snapshot() shows the page as it is.
 

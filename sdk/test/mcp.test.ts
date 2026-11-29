@@ -650,6 +650,24 @@ describe("zenius mcp click, hover and drag", () => {
       assert.match(dragged.text, /with that end's position/);
     });
   });
+
+  it("a target the page cut off from the pointer is no covered one: the next step says nothing covers it, and force won't help", async () => {
+    await withSession(async ({ mock, call }) => {
+      mock.handle("page.click", () => {
+        throw new MockError(
+          "ZEN_NOT_ACTIONABLE",
+          `page.click failed: the element takes no pointer events: the page set pointer-events: none on its ancestor <div id="list" role="list">, so input at its point (100, 20) from its top left reaches dialog "Share"; the element is 200 x 40`,
+          { reason: "no_pointer_events", noPointerEvents: '<div id="list" role="list">', cover: 'dialog "Share"', position: { x: 100, y: 20 } },
+        );
+      });
+      const clicked = await call("click", { element: "Copy link", target: "#copy" });
+      assert.equal(clicked.isError, true);
+      assert.match(clicked.text, /the page set pointer-events: none on its ancestor <div id="list" role="list">/);
+      assert.match(clicked.text, /Nothing covers it: the page has turned its clicks off/);
+      assert.match(clicked.text, /force won't help/);
+      assert.doesNotMatch(clicked.text, /Close or use what covers it/);
+    });
+  });
 });
 
 describe("zenius mcp cancel", () => {
