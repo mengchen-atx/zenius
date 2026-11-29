@@ -226,8 +226,8 @@ details.
 - **Its agents** are the user's own Claude Code and Codex. A `config.json`
   in `~/Library/Application Support/zenius-agent-sidebar/` names them, and
   wins; the sidebar only reads it. Without one, the sidebar uses adapters in
-  `~/.zenius/agents`, which only the one-command installer in the README
-  puts there: this guide installs none.
+  `~/.zenius/agents`, which the release's installer puts there (From a
+  release, below); steps 1 to 4 don't.
 - **Chat and Work.** Chat is one conversation per tab, about its page. Work
   binds a chat to a zenius task instead of a tab. The agent works in a task
   of its own in the Agents Space, and the chat follows that task's tabs and
@@ -265,6 +265,7 @@ ls /Applications/Zen.app/Contents/Resources/config.js
 P=~/Library/"Application Support"/zen/Profiles/"<profile>"
 ls "$P"/chrome/utils/boot.sys.mjs
 grep -n "inSafeMode" "$P"/chrome/utils/boot.sys.mjs
+command -v claude codex                         # on the Terminal's PATH; the sidebar's folders are below
 ```
 
 `<profile>` is the folder of the profile Zen opens, which `about:support`
@@ -275,6 +276,20 @@ Two Nodes:
 - **The PATH's Node** is the one the user's agents run `zenius` with. The
   installed CLI needs 22.3 or later (checked on 22.3.0 and 23.5).
 - **Homebrew's Node 24** builds the CLI in steps 1 and 2.
+
+The sidebar's agents: installed from a release (below), without a
+`config.json` of the user's own (see "The agent's sidebar" above), the
+sidebar runs the user's Claude Code or Codex, so one of them must be
+installed as a command and signed in (`claude` or `codex`, run once in
+Terminal). It looks in `~/.local/bin`, where both vendors' installers put
+them, then in `~/.claude/local`, `/opt/homebrew/bin`, `/usr/local/bin`,
+npm's global folders (`~/.npm-global`, Volta, Bun, nvm) and the `PATH`
+Zen started with. A desktop app's own copy isn't used. With neither,
+nothing here stops: the sidebar says what to install, and it finds one
+installed later without reinstalling zenius. The vendors' commands are in
+the README's step 1. Steps 1 to 4 add no adapters, so after them, without
+a `config.json`, the sidebar asks for zenius's installer again, with a CLI
+or without.
 
 The `grep` should print a line with `!Services.appinfo.inSafeMode`, as in
 the copy zenius tests with

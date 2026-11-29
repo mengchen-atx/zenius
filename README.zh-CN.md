@@ -48,7 +48,14 @@ zen(ius) 支持 macOS 和 Linux，配合 Zen 1.24 使用。我们每天在 macOS
 
 ### 1. 安装
 
-任选一种。都需要先装好 [Zen](https://zen-browser.app) 和 [Node.js](https://nodejs.org) 22.3 或更高版本。
+下面每种安装方式都需要先装好 [Zen](https://zen-browser.app) 和 [Node.js](https://nodejs.org) 22.3 或更高版本。Zen 的 Agent 侧边栏还需要 Claude Code 或 Codex：装成命令，并且已经登录。在终端里：
+
+- **Claude Code：** `curl -fsSL https://claude.ai/install.sh | bash`，macOS 上也可以用 `brew install --cask claude-code`。然后运行 `claude`，按浏览器里的提示登录。
+- **Codex：** `curl -fsSL https://chatgpt.com/codex/install.sh | sh`，也可以用 `npm install -g @openai/codex`，macOS 上还可以用 `brew install --cask codex`。然后运行 `codex`，选 **Sign in with ChatGPT**。
+
+侧边栏先在 `~/.local/bin` 里找 `claude` 和 `codex`（两家的安装程序都装到这里），再找 `~/.claude/local`、`/opt/homebrew/bin`、`/usr/local/bin`、npm 的全局目录（`~/.npm-global`、Volta、Bun、nvm），最后是 Zen 启动时的 `PATH`。桌面 App 里自带的那一份不算，因为 App 的登录只给它自己那份用。两个都没装时，侧边栏会告诉你装什么；之后再装的它也能找到，不用重装 zen(ius)。
+
+任选一种方式安装 zen(ius)：
 
 **1.1 一条命令**
 

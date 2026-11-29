@@ -69,8 +69,27 @@ Open Zen once so it makes your profile, then quit it.
 
 ### 1. Install
 
-Pick one. Each needs [Zen](https://zen-browser.app) and
-[Node.js](https://nodejs.org) 22.3 or later.
+Each way to install below needs [Zen](https://zen-browser.app) and
+[Node.js](https://nodejs.org) 22.3 or later. Zen's agent sidebar also
+needs Claude Code or Codex, installed as a command and signed in. In
+Terminal:
+
+- **Claude Code:** `curl -fsSL https://claude.ai/install.sh | bash`, or on
+  macOS `brew install --cask claude-code`. Then run `claude` and follow
+  the prompts in your browser to sign in.
+- **Codex:** `curl -fsSL https://chatgpt.com/codex/install.sh | sh`, or
+  `npm install -g @openai/codex`, or on macOS `brew install --cask codex`.
+  Then run `codex` and choose **Sign in with ChatGPT**.
+
+The sidebar looks for `claude` and `codex` in `~/.local/bin`, where both
+vendors' installers put them, then in `~/.claude/local`,
+`/opt/homebrew/bin`, `/usr/local/bin`, npm's global folders
+(`~/.npm-global`, Volta, Bun, nvm) and the `PATH` Zen started with. A copy
+inside a desktop app isn't used, since the app's sign-in goes only to its
+own copy. With neither, the sidebar says what to install. It finds one you
+install later, with no need to reinstall zen(ius).
+
+Pick one way to install zen(ius):
 
 **1.1 One command**
 
