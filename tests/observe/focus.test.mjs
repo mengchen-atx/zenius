@@ -161,15 +161,23 @@ test("off, a task tab's page has no focus; on, it answers as a focused tab's in 
              return [text(Document.prototype.hasFocus, "hasFocus"), text(Document.prototype.getElementById, "getElementById")];`,
     });
     assert.equal(shape[0], shape[1]);
-    // A new document gets its focus at load.
+    // A new document has its focus at load, and the page's own listener,
+    // added as it's parsed, hears one trusted focus once it is.
     await page.goto(`${base}/again`, { waitUntil: "load" });
     await sleep(900);
     seen = await probe(page);
     assert.equal(seen.enabled, true, seen.log);
-    assert.match(seen.log, /^hasFocusAtLoad/);
-    // Off again: the real answer.
+    assert.match(seen.log, /^hasFocusAtLoad,focus:true,enabled$/);
+    // Off again: the real answer, and the blur the page would hear as its
+    // tab lost focus, by the time the call returns, so the gate starts over.
     assert.deepEqual(await emulate(page, false), { space: page.space, enabled: false });
-    assert.equal((await probe(page)).hasFocus, false);
+    seen = await probe(page);
+    assert.equal(seen.hasFocus, false);
+    assert.equal(seen.enabled, false, seen.log);
+    assert.match(seen.log, /,enabled,docblur:true,blur:true,reset:blur$/);
+    // Off is off: no second blur at a call that changes nothing.
+    await emulate(page, false);
+    assert.equal((await probe(page)).log, seen.log);
   });
 });
 
@@ -248,6 +256,9 @@ test("G1: an authorization request's pages keep the real answer until a top docu
     await page.goto(`${base}/device`, { waitUntil: "load" });
     assert.equal((await probe(page)).hasFocus, false);
     assert.equal((await focusState(page)).grant, "device_login");
+    // It never had the focus, so turning emulation off sends it no blur.
+    await emulate(page, false);
+    assert.doesNotMatch((await probe(page)).log, /blur/);
   });
 });
 
@@ -277,6 +288,9 @@ test("G2: a hand-off turns it off, the hand back says so once, and only the agen
     await env.call("spaces.handOff", { space });
     assert.equal((await focusState(page)).applies, false, "the user's hold has the real answer");
     assert.equal((await probe(page)).hasFocus, false);
+    // The hold ends emulation as the agent's call does: the page hears the
+    // blur (the headless window never gives the tab the real focus).
+    await until(async () => /docblur:true,blur:true,reset:blur$/.test((await probe(page)).log), "the blur at the hold");
     const fail = await env.fail("spaces.emulateFocus", { space, enabled: true });
     assert.equal(fail.code, "ZEN_TASK_SPACE_USER_IN_CONTROL");
     const back = await env.call("spaces.takeOver", { space });
@@ -323,13 +337,58 @@ test("a trusted blur at the document or the window stops at the shield while emu
     let seen = await probe(page);
     assert.equal(seen.enabled, true, seen.log);
     assert.doesNotMatch(seen.log, /blur|reset/, seen.log);
+    // Off, zenius's own blur comes first (the agent's call ends emulation),
+    // then the real one reaches the page too.
     await emulate(page, false);
+    const blurs = log => log.match(/(^|,)blur:true/g)?.length ?? 0;
+    assert.equal(blurs((await probe(page)).log), 1);
     await blurAt(page);
     seen = await probe(page);
-    assert.match(seen.log, /docblur:true/, seen.log);
-    assert.match(seen.log, /(^|,)blur:true/, seen.log);
-    assert.match(seen.log, /reset:blur/, seen.log);
+    assert.equal(blurs(seen.log), 2, seen.log);
+    assert.match(seen.log, /docblur:true,blur:true,reset:blur$/, seen.log);
   });
+});
+
+test("a page that leaves the task while the switch stays on hears the blur too", async () => {
+  // Only a page the agent didn't open can be released: a tab of the user's,
+  // in a Space of theirs that the agent claims and adopts it from.
+  const { space, uuid } = await env.chrome(
+    `const W = ChromeUtils.importESModule("chrome://userscripts/content/zenius/modules/windows.sys.mjs");
+     const ws = await win.gZenWorkspaces.createAndSaveWorkspace(arg.name, undefined, true);
+     const tab = W.addBackgroundTab(win, ws.uuid);
+     tab.linkedBrowser.fixupAndLoadURIString(arg.url, { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });
+     for (const end = Date.now() + 10000; Date.now() < end; await new Promise(r => win.setTimeout(r, 25))) {
+       if (tab.linkedBrowser.currentURI?.spec === arg.url && !tab.linkedBrowser.webProgress?.isLoadingDocument) break;
+     }
+     ctx.spaces.refresh();
+     return { space: ctx.spaces.peekUuid(ws.uuid).id, uuid: ws.uuid };`,
+    { name: `focus release ${Date.now() % 100000}`, url: `${base}/gate` }
+  );
+  try {
+    await Promise.all([env.call("spaces.claim", { space }), env.call("dev.answerClaim", { space })]);
+    const [userTab] = await env.call("tabs.list", { space });
+    const { label } = await env.call("pages.adopt", { space, tab: userTab.tab, as: "theirs" });
+    const theirs = { space, P: { space, page: label } };
+    await emulate(theirs, true);
+    await sleep(900);
+    assert.equal((await probe(theirs)).enabled, true);
+    const id = await env.chrome(`return ctx.resolvePage(arg).browsingContext.browserId;`, theirs.P);
+    await env.call("pages.release", { space, page: label });
+    // The user's tab again, read by its browserId. As a background tab of
+    // theirs it also goes hidden, before or after the blur.
+    const released = () =>
+      env.chrome(`return service.content(BrowsingContext.getCurrentTopByBrowserId(arg), "dev#evalContent", { code: "return probe();" });`, id);
+    let seen = null;
+    await until(async () => (seen = await released()).log.includes("docblur:true,blur:true,reset:blur"), "the blur at the release").catch(e => {
+      throw new Error(`${e.message}: ${seen?.log}`);
+    });
+    assert.equal(seen.hasFocus, false);
+    assert.equal(seen.enabled, false, seen.log);
+    assert.equal(await env.chrome(`return !!ctx.spaces.get(arg).focusEmulation;`, space), true, "the task's switch stays on");
+  } finally {
+    await env.call("spaces.finish", { space, keep: [] }).catch(() => {});
+    await env.chrome(`await win.gZenWorkspaces.removeWorkspace(arg); return true;`, uuid).catch(() => {});
+  }
 });
 
 test("G3: a passkey request still waits for the user: it hands the task over, and the hold has the real answer", async () => {

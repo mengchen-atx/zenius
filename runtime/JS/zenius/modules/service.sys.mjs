@@ -277,8 +277,8 @@ class Service {
   #notePageCall = undefined;
   /** the input layer's step ring (input/steps.sys.mjs), null without it. */
   #steps = undefined;
-  /** Whether some task's tabs emulated focus at the last publishAgentBrowsers. */
-  #focusShown = false;
+  /** browserIds of the tabs that emulated focus at the last publishAgentBrowsers. */
+  #focusIds = new Set();
   /** browserIds last published as agent task pages (publishAgentBrowsers). */
   #taskBrowserIds = new Set();
   /** Have the parent backstops loaded (modules/backstops.sys.mjs)? */
@@ -752,6 +752,9 @@ class Service {
    * Tell content processes which tabs the agent drives (by browserId), so
    * content guards can act before page scripts run. Cheap; call after any
    * change to pages or ownership.
+   *
+   * @returns {Promise<void>} once the tabs whose focus emulation ended here
+   *   heard their blur (spaces.emulateFocus waits for it; others needn't)
    */
   publishAgentBrowsers() {
     const ids = new Set();
@@ -796,10 +799,22 @@ class Service {
     Services.ppmm.sharedData.set(KEPT_BROWSERS_KEY, this.#keptBrowserIds());
     Services.ppmm.sharedData.set(FOCUS_EMULATION_KEY, focusIds);
     Services.ppmm.sharedData.flush();
-    if (focusIds.size || this.#focusShown) {
-      this.#focusShown = focusIds.size > 0;
+    // Tabs whose focus emulation ends here: the task's switch went off (the
+    // agent's call, a hold, the end) or the page left the task. Each top
+    // document hears the blur a page hears as its tab loses focus
+    // (content/focus.sys.mjs stop). The switch reaches the content
+    // processes first, on the same IPC channels in order, so the shield
+    // lets it by.
+    const blurs = [...this.#focusIds]
+      .filter(id => !focusIds.has(id))
+      .map(id => {
+        const bc = BrowsingContext.getCurrentTopByBrowserId(id);
+        return bc ? this.content(bc, "focus#stop", {}, { timeout: GUARD_TIMEOUT_MS }).catch(() => null) : null;
+      });
+    if (focusIds.size || this.#focusIds.size) {
       lazy.keepShown(focusIds);
     }
+    this.#focusIds = focusIds;
     // Before a new page's first load, as the guards: the task's pages write
     // none of the user's history, and those that left write it again.
     if (pageTabs.length || this.#historyLoaded) {
@@ -831,6 +846,7 @@ class Service {
       evictBFCache(id);
     }
     this.updatePopupWindowGuard();
+    return Promise.all(blurs).then(() => {});
   }
 
   /**

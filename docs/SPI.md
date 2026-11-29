@@ -4687,7 +4687,12 @@ the tab.
   restart. `setOwnership` turns it off at every hold and at the task's end,
   and sets `focusEmulationOff`, which the hand back reports once
   (`takeHandBackNotes`). Nothing else turns it on: not a click on a disabled
-  control, not a hand back.
+  control, not a hand back. `publishAgentBrowsers` publishes the tabs that
+  emulate (`FOCUS_EMULATION_KEY`) and sends `focus#stop` to each tab that
+  left that set, whether its task's switch went off or the page left the
+  task, after the flush, so the content process has the switch first and
+  the shield lets the blur by. `spaces.emulateFocus` off returns once those
+  blurs went.
 - **Content** (`content/focus.sys.mjs`, installed with the page guards in
   every document of a task's tab at `DOMWindowCreated`):
   - `Document.prototype.hasFocus` is an exported function in every realm,
@@ -4699,7 +4704,15 @@ the tab.
     `DOMContentLoaded` listeners can hear it, and again after each restore
     from the cache (a persisted `pageshow`), where a page may disarm.
     `focus#start` sends one to the tab's top document as the task turns
-    emulation on.
+    emulation on. A listener added later, as an `evaluate()` after the
+    load does, hears none; `hasFocus()` answers all along.
+  - `focus#stop` sends one trusted blur (document, then window) to the
+    tab's top document as emulation ends for it: a page that armed on the
+    focus would otherwise stay armed while `hasFocus()` answers false,
+    which no browser makes. None where the document has the real focus
+    (the native `hasFocus()`, through the Xray: the user looks at the tab),
+    on a grant page, which never had the emulated one, or where emulation
+    applies again by then.
   - The shield: capture listeners on each document's window, added before
     the page's, stop the trusted blur and `visibilitychange` to hidden aimed
     at the window or the document. Blurs at elements pass: zenius's own

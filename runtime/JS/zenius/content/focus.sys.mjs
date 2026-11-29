@@ -12,7 +12,10 @@
 //   task turns emulation on;
 // - the page never hears the real blur, or a visibilitychange to hidden,
 //   which it would when the user looks at the tab and leaves it. The parent
-//   keeps the tab shown to its pages meanwhile (modules/focus.sys.mjs).
+//   keeps the tab shown to its pages meanwhile (modules/focus.sys.mjs);
+// - when emulation ends for the tab, its top document hears one trusted
+//   blur, as a focused tab's page does when its tab loses focus, unless the
+//   tab has the real focus.
 //
 // Grant pages keep the real answer (G1): a top document whose URL holds a
 // client_id, a page the sign-in rules list (content/signin.sys.mjs), a
@@ -372,6 +375,35 @@ export function start(actor) {
   }
   focused.add(doc);
   return { focused: sendFocus(win), grant: grantOf(doc)?.reason ?? null };
+}
+
+/**
+ * focus#stop: emulation ended for the tab (the task's switch went off, at
+ * the agent's call, a hold or the task's end, or the page left the task).
+ * Its top document answered hasFocus() true and may have armed on the
+ * focus; a browser never takes focus from a page without a blur, so it
+ * hears one now, at the document and then the window, as at a focused
+ * tab's loss of focus. None where the tab has the real focus (the user
+ * looks at it), on a grant page (G1), which kept the real answer, or where
+ * emulation applies again. The parent sends this after the switch reached
+ * this process, so the shield lets the blur by.
+ *
+ * @param {JSWindowActorChild} actor  the top document's
+ * @returns {{blurred: boolean}}
+ */
+export function stop(actor) {
+  const win = actor.contentWindow;
+  const doc = actor.document;
+  if (!win || !doc || actor.browsingContext.parent || appliesTo(win) || grantOf(doc)) {
+    return { blurred: false };
+  }
+  // Through the Xray, hasFocus() is the native: the real answer.
+  if (doc.hasFocus()) {
+    return { blurred: false };
+  }
+  doc.dispatchEvent(new win.FocusEvent("blur", { view: win }));
+  win.dispatchEvent(new win.FocusEvent("blur", { view: win }));
+  return { blurred: true };
 }
 
 /**

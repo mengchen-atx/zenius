@@ -176,11 +176,21 @@ some keep a control disabled until they have focus. While a task has
   document, and in a frame only while the tab's focus is in it or below
   (Playwright's rule), for the page's own scripts and the agent's alike.
 - Each top document gets one trusted `focus` event, at the document and
-  then the window, once it's parsed and at each restore from the cache, and
-  the task's pages get one as emulation turns on.
+  then the window, once it's parsed (after the page's own
+  `DOMContentLoaded` listeners) and at each restore from the cache, and the
+  task's pages get one as emulation turns on. A listener added after that,
+  as by an `evaluate()` after the load, doesn't hear it; `hasFocus()`
+  answers all along.
 - When the user looks at the tab and leaves it, the page hears no blur and
   no `visibilitychange` to hidden, and its `visibilityState` stays
   `visible`.
+
+When emulation ends for a tab (`spaces.emulateFocus` off, a hold, the
+task's end, or the page leaving the task), its top document hears one
+trusted `blur`, at the document and then the window, as when a focused
+tab loses focus, unless the tab has the real focus (the user is looking at
+it). `spaces.emulateFocus` off returns once it has. A page that keeps the
+real answer (below) hears none.
 
 Some pages keep the real answer:
 - an authorization request's: a top document whose URL holds a

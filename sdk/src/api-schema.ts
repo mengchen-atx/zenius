@@ -198,7 +198,7 @@ export const API_SCHEMA: readonly ApiEntry[] = [
     name: "TaskSpace.emulateFocus",
     signature: "await task.emulateFocus(enabled?)",
     summary:
-      "Have the task's pages act as if their tab had focus while you drive them: document.hasFocus() answers true, each page gets a focus event, and no blur when the user glances at the tab. For a page that keeps a control disabled until its tab has focus. emulateFocus(false) turns it off, and so do a hand-off, the user's takeover and the task's end (handBack.focusEmulationOff). A page asking the user to grant an app access, or a device sign-in page, keeps the real answer: hand that step off.",
+      "Have the task's pages act as if their tab had focus while you drive them: document.hasFocus() answers true, each page gets a focus event once it's parsed (a listener added after the load misses it), and no blur when the user glances at the tab. For a page that keeps a control disabled until its tab has focus. emulateFocus(false) turns it off, with a blur where the tab has no real focus, and so do a hand-off, the user's takeover and the task's end (handBack.focusEmulationOff). A page asking the user to grant an app access, or a device sign-in page, keeps the real answer: hand that step off.",
   },
   {
     name: "TaskSpace.finish",

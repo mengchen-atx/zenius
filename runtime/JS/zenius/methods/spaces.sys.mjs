@@ -325,7 +325,7 @@ export const methods = {
       return { space: rec.id, enabled: !!rec.focusEmulation };
     }
     // The switch reaches the content processes before the calls below.
-    ctx.service.publishAgentBrowsers();
+    const blurs = ctx.service.publishAgentBrowsers();
     if (rec.focusEmulation) {
       // Each page's top document gets its focus now, where emulation
       // applies (content/focus.sys.mjs). A page with no live document gets
@@ -336,6 +336,10 @@ export const methods = {
           return bc ? ctx.service.content(bc, "focus#start", {}, { timeout: FOCUS_START_TIMEOUT_MS }).catch(() => null) : null;
         })
       );
+    } else {
+      // Off: each page's top document has heard its blur, where its tab has
+      // no real focus (content/focus.sys.mjs stop), when the call returns.
+      await blurs;
     }
     return { space: rec.id, enabled: !!rec.focusEmulation };
   },

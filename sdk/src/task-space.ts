@@ -267,8 +267,9 @@ export class TaskSpace {
    * Focus emulation (PROTOCOL, "spaces.emulateFocus"): while the agent drives
    * the task, its pages answer focus checks as a focused tab's, for a page
    * that keeps a control disabled until its tab has focus. A hand-off, the
-   * user's takeover and the task's end turn it off; handBack says so. Pages
-   * that ask the user to grant access keep the real answer.
+   * user's takeover and the task's end turn it off; handBack says so. Each
+   * time it goes off, a page whose tab has no real focus hears a blur.
+   * Pages that ask the user to grant access keep the real answer.
    */
   async emulateFocus(enabled: boolean = true): Promise<void> {
     if (typeof enabled !== "boolean") {
