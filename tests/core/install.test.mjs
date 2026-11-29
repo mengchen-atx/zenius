@@ -524,10 +524,14 @@ test("it warns, without stopping, when another Zen from the same app runs: how t
   const content = fakeZen("-contentproc", "8", "tab");
   const literal = text => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   try {
-    for (const end = Date.now() + 5000; ; ) {
-      const ps = spawnSync("ps", ["axo", "pid=,command="], { encoding: "utf8" }).stdout;
+    // Each reads as the app's once its bash has exec'd. Ask ps for these
+    // four only: a listing of every process can take seconds on a loaded
+    // machine, and once took the whole wait in a full test-all.
+    const pids = [dev, own, elsewhere, content].map(c => c.pid).join(",");
+    for (const end = Date.now() + 15000; ; ) {
+      const ps = spawnSync("ps", ["-o", "pid=,command=", "-p", pids], { encoding: "utf8" }).stdout ?? "";
       if (ps.split(`${bin} -e`).length - 1 >= 4) break;
-      assert.ok(Date.now() < end, "the stand-ins didn't start");
+      assert.ok(Date.now() < end, `the stand-ins didn't start; ps listed:\n${ps}`);
       await new Promise(r => setTimeout(r, 50));
     }
     const env = { ZENIUS_APP_BIN: bin };
