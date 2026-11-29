@@ -347,8 +347,8 @@ test("the Agent needs you pill names the task, and its small text follows the ag
   `);
   assert.deepEqual(out, {
     name: out.name,
-    first: { notice: `Agent needs you · ${iso(out.name)} on ${site()}`, note: `The agent says: “${iso("Log in to continue")}”. If it doesn't go on after Resume, tell the agent.` },
-    later: { notice: `Agent needs you · ${iso(out.name)} on ${site()}`, note: `The agent says: “${iso("Enter the code sent to your phone")}”. If it doesn't go on after Resume, tell the agent.` },
+    first: { notice: `Agent needs you · ${iso(out.name)} on ${site()}`, note: `The agent says: “${iso("Log in to continue")}”. If it doesn't go on after Resume agent, tell the agent.` },
+    later: { notice: `Agent needs you · ${iso(out.name)} on ${site()}`, note: `The agent says: “${iso("Enter the code sent to your phone")}”. If it doesn't go on after Resume agent, tell the agent.` },
     after: null,
   });
 });
@@ -441,7 +441,7 @@ test("with reduced motion, pills fade in without sliding", async () => {
   assert.deepEqual(out, { normal: "zenius-card-in", reduced: "zenius-card-fade" });
 });
 
-test("what comes after Resume agent on a task no Work chat drives: to tell the agent where it runs, by its folder or its hc terminal, each part isolated, or the agent alone; that something waits, with a wait attached; and the Take over card's detail", async () => {
+test("what comes after Resume agent on a task no Work chat drives: to tell the agent where it runs, by its folder or its hc terminal, each part isolated, or the agent alone; with a wait attached, that something waits, then where to tell the agent if it doesn't go on (issue #5); and the Take over card's detail", async () => {
   const out = await h.chrome(`
     const UIM = ChromeUtils.importESModule("chrome://userscripts/content/zenius/ui/index.sys.mjs");
     return {
@@ -452,10 +452,13 @@ test("what comes after Resume agent on a task no Work chat drives: to tell the a
       agentOnly: UIM.tellAgentLine({ agent: "Claude Code" }),
       none: UIM.tellAgentLine(null),
       waits: UIM.AGENT_WAITS_LINE,
+      waitsTerminal: UIM.tellAgentLine({ agent: "Codex", terminal: "laptop/t5x", folder: "zenius-eval" }, true),
+      waitsFolder: UIM.tellAgentLine({ agent: "Claude Code", folder: "zenius-eval" }, true),
+      waitsNone: UIM.tellAgentLine(null, true),
       detail: UIM.CANT_ACT_DETAIL,
     };
   `);
-  const tell = who => `If it doesn't go on after Resume, tell ${who}.`;
+  const tell = who => `If it doesn't go on after Resume agent, tell ${who}.`;
   assert.deepEqual(out, {
     folder: tell(`${iso("Claude Code")} in ${iso("zenius-eval")}`),
     terminal: tell(`${iso("Codex")} on ${iso("laptop/t5x")}`),
@@ -464,8 +467,89 @@ test("what comes after Resume agent on a task no Work chat drives: to tell the a
     agentOnly: tell(iso("Claude Code")),
     none: tell("the agent"),
     waits: "The agent is waiting for Resume agent.",
+    waitsTerminal: `The agent is waiting for Resume agent. If it doesn't go on, tell ${iso("Codex")} on ${iso("laptop/t5x")}.`,
+    waitsFolder: `The agent is waiting for Resume agent. If it doesn't go on, tell ${iso("Claude Code")} in ${iso("zenius-eval")}.`,
+    waitsNone: "The agent is waiting for Resume agent. If it doesn't go on, tell the agent.",
     detail: "the agent can't act",
   });
+});
+
+test("zenius's own words set each button they name like that button, in the card's ink and bolder than the note: the hold card's lines, with and without the Resume line, and the '?' text of the refused and local-network cards; the agent's words stay as it wrote them", async () => {
+  const out = await h.chrome(`${P}
+    const UIM = ChromeUtils.importESModule("chrome://userscripts/content/zenius/ui/index.sys.mjs");
+    const justInTime = UI.secretLineJustInTime;
+    // Each name in a part: [where, its text, its weight, its color matches the
+    // card's ink (a plain button's text, the filled button's fill)].
+    const names = el => {
+      const card = el.closest(".zenius-card");
+      const ink = win.getComputedStyle(card).getPropertyValue("--zenius-card-ink").trim();
+      const probe = card.ownerDocument.createElementNS("http://www.w3.org/1999/xhtml", "span");
+      probe.style.color = ink;
+      card.append(probe);
+      const inkColor = win.getComputedStyle(probe).color;
+      probe.remove();
+      return [...el.querySelectorAll(".zenius-card-label")].map(l => ({
+        in: l.closest(".zenius-card-note-more") ? "more" : "note",
+        text: l.textContent,
+        weight: win.getComputedStyle(l).fontWeight,
+        ink: win.getComputedStyle(l).color === inkColor,
+      }));
+    };
+    const hold = () => {
+      const card = N.noticeElement(tab, "zenius-control");
+      const note = card.querySelector(".zenius-card-note");
+      return {
+        names: names(note),
+        text: UI.describe(rec).controlNote,
+        more: UI.describe(rec).controlMore,
+        noteMuted: win.getComputedStyle(note).color !== win.getComputedStyle(note.querySelector(".zenius-card-label")).color,
+        label: card.getAttribute("aria-label"),
+      };
+    };
+    try {
+      await showAgentPage();
+      // The agent's words name the button too: they stay its words.
+      ctx.spaces.setStateText(rec, "Press Resume agent when you're done");
+      UI.secretLineJustInTime = true;
+      ctx.spaces.setOwnership(rec, "agentDelegatedToUser", { source: "agent" });
+      await until(() => UI.describe(rec).controlNote?.startsWith("The agent says"));
+      const plain = hold();
+      ctx.spaces.setOwnership(rec, "agent", { source: "user" });
+      // The Resume line leads where the input layer can't say what was typed.
+      UI.secretLineJustInTime = false;
+      ctx.spaces.setOwnership(rec, "agentDelegatedToUser", { source: "agent" });
+      await until(() => UI.describe(rec).controlNote?.startsWith("Resume agent clears"));
+      const clears = hold();
+      ctx.spaces.setOwnership(rec, "agent", { source: "user" });
+      N.showNotice(tab, "zenius-test", UIM.takeOverRefusedCard({ reason: "reloadFailed", offSite: true }));
+      const refused = names(N.noticeElement(tab, "zenius-test").querySelector(".zenius-card-note"));
+      N.showNotice(tab, "zenius-test", UIM.localNetCard({ host: "192.168.1.10", typed: true }, { allow: () => {} }));
+      const local = names(N.noticeElement(tab, "zenius-test").querySelector(".zenius-card-note"));
+      N.showNotice(tab, "zenius-test", UIM.localNetCard({ host: "192.168.1.10", typed: false }));
+      const localChosen = names(N.noticeElement(tab, "zenius-test").querySelector(".zenius-card-note"));
+      return { plain, clears, refused, local, localChosen };
+    } finally {
+      UI.secretLineJustInTime = justInTime;
+      N.removeNotice(tab, "zenius-test");
+      ctx.spaces.setStateText(rec, "");
+      if (rec.ownership !== "agent") ctx.spaces.setOwnership(rec, "agent", { source: "user" });
+      await gZenWorkspaces.changeWorkspaceWithID(userWs);
+    }
+  `);
+  const name = (where, text) => ({ in: where, text, weight: "600", ink: true });
+  const said = `The agent says: “${iso("Press Resume agent when you're done")}”.`;
+  const tell = "If it doesn't go on after Resume agent, tell the agent.";
+  assert.deepEqual(out.plain.names, [name("note", "Resume agent")], "only zenius's own line names the button: the agent's words stay as written");
+  assert.equal(out.plain.text, `${said} ${tell}`);
+  assert.equal(out.plain.more, null);
+  assert.ok(out.plain.noteMuted, "the note's words keep their muted color");
+  assert.ok(out.plain.label.endsWith(`. ${said} ${tell}`), `a screen reader hears the same words: ${out.plain.label}`);
+  assert.deepEqual(out.clears.names, [name("note", "Resume agent"), name("note", "Resume agent")], "the Resume line and the last line each name it; the agent's words behind the '?' don't");
+  assert.equal(out.clears.text, `Resume agent clears password, card and code fields, so submit what you type there first. ${tell}`);
+  assert.equal(out.clears.more, said);
+  assert.deepEqual(out.refused, [name("more", "Stop task")], "Stop task ends the task: the card's own button");
+  assert.deepEqual(out.local, [name("more", "Add to allowlist")], "Add to allowlist lets every agent tab reach it: the card's own button");
+  assert.deepEqual(out.localChosen, [], "\"opening it yourself\" names no button as its label writes it");
 });
 
 test("the user's view ends as it started", async () => {

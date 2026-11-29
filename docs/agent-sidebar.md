@@ -446,13 +446,15 @@ tests in the same commit.
     - what Resume agent clears first, in zenius's tasks panel's words;
     - on a task another agent drives, zenius's line on what comes after
       Resume agent, as its pill ends (`ZeniusUI.afterResume`, the task
-      row's `afterResume`): "The agent is waiting for Resume agent." while
-      a wait for control is attached (`zenius wait`, or MCP's `wait`), else
-      "If it doesn't go on after Resume, tell Claude Code in zenius-eval."
-      (or "on laptop/t5x" for an hc terminal, "the agent" with no name),
-      which holds either way, since an agent starts its wait in its next
-      call. It follows a wait as it comes and goes. A Work chat's card has
-      none: its agent hears its Resume through the sidebar;
+      row's `afterResume`): "If it doesn't go on after Resume agent, tell Claude
+      Code in zenius-eval." (or "on laptop/t5x" for an hc terminal, "the
+      agent" with no name), which holds either way, since an agent starts
+      its wait in its next call. While a wait for control is attached
+      (`zenius wait`, or MCP's `wait`): "The agent is waiting for Resume
+      agent. If it doesn't go on, tell Claude Code in zenius-eval.", since
+      a wait doesn't say that the agent's host wakes it when the wait ends
+      (issue #5). It follows a wait as it comes and goes. A Work chat's
+      card has none: its agent hears its Resume through the sidebar;
     - "This step shows a secret" (`#handoff-secret`), the user's own mark
       of the step as a secret one when the agent didn't mark it, as on
       zenius's pill (`ZeniusUI.secretToggle`; `AgentService.markSecret`
@@ -465,6 +467,23 @@ tests in the same commit.
       reaches it. Without the core's `markSecretByUser` it's hidden;
     - Show tab (zenius's `goToTask`, the task's page) and Resume agent
       (zenius's own path, `ZeniusUI.handBackByUser`).
+
+    Where zenius's lines on the card name its Resume agent (what it
+    clears, what comes after it), the name is set like that button, in
+    the accent, bold, so it doesn't read as more of the line's words
+    (`labels.mjs`, with zenius's `labelParts`). The sidebar's other words
+    that name a button do the same: Steer, and the page card's Resume
+    agent in the panel's ink, in the line over the box; Take over in an
+    ask for a password or a code; Send or Copy and open GitHub in the
+    problem report card's lead. A name inside an isolate (a site's, an
+    agent's, the agent's own words) stays text; the isolates in the line
+    over the box come from zenius's `isolate()`, without bidi marks of
+    their own, so none ends early. Where the accent colors text (these names, the accent
+    buttons' labels, Open, an option's tick) it's a fixed blue, not the
+    system's accent, at 4.5:1 or more on each background under it, hovered
+    too, in Light and Dark (`--accent-text`): the system's own falls short
+    there. So is the report card's filled Send, under white words
+    (`--accent-fill`).
 
     A task another agent drives (a terminal's Claude Code, say) has the
     same card in its read-only view, from its zenius record alone: that
@@ -501,6 +520,7 @@ tests in the same commit.
 | `agent-sidebar/AgentSidebarPicture{Parent,Child}.sys.mjs` | The live card's pictures, painted in the agent page's own process |
 | `agent-sidebar/AgentSidebar{Parent,Child}.sys.mjs` | The JSWindowActor that reads a tab's selection and text |
 | `agent-sidebar/attachments.mjs`, `saving.mjs` | Attached files; copying and saving answers |
+| `agent-sidebar/labels.mjs` | The names of buttons in the sidebar's own words, set like those buttons (zenius's `labelParts`), and the isolates for those lines (zenius's `isolate()`) |
 | `agent-sidebar/feedback.mjs` | The problem report card: a report from `zenius feedback` or a Work task's `report_problem`, sent, copied, left for the agent or discarded only on the user's click (below) |
 | `agent-sidebar/pencil.svg` | The question's Edit icon, zenius's own drawing (outline strokes, painted as a mask in the text's color) |
 | `agent-sidebar/send.svg` | Send's small up arrow, in the question box and the edit box: zenius's own drawing (a stem and a chevron, round strokes, painted as a mask in the button's text color) |
@@ -744,7 +764,7 @@ The panel (`panel.html`, its own document, so bare ids):
 | `#feedback` (`aria-label` "Problem report") | The problem report card, between `#header` and `#messages`; hidden while no report waits. While it shows, the empty chat's `#empty` gives way |
 | `#feedback` > `#fb-lead`, `#fb-issue-title`, `#fb-issue-body`, `#fb-status`, `#fb-actions` | Where the report would go and what Send or Copy does; the title (a `textarea` kept to one line) and the body, both editable while the report waits for the user and hidden once it's posted or copied; the state's line, `.error` after a failure; the buttons |
 | `#feedback.fb-one-line` > `#fb-line`, `#fb-actions` | After a Discard, until its cooldown ends: the one line, its minutes counting down, and Undo. `#fb-status` is then only for a screen reader, which it tells the line once |
-| `#fb-actions > button[data-action]` | `send` ("Send"), `copy` ("Copy and open GitHub"), `discard`, `comment` ("Add a comment to #N"), `postNew` ("Post a new issue"), `retry` ("Try again"), `open` ("Open #N") and `close`; `.primary` on the one in the accent color. Each is `disabled` until it arms |
+| `#fb-actions > button[data-action]` | `send` ("Send"), `copy` ("Copy and open GitHub"), `discard`, `comment` ("Add a comment to #N"), `postNew` ("Post a new issue"), `retry` ("Try again"), `open` ("Open #N") and `close`; `.primary` on the one filled in blue. Each is `disabled` until it arms |
 
 The directory (in browser.xhtml, so prefixed):
 

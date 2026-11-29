@@ -32,8 +32,8 @@ const CLEARS = "Resume agent clears password, card and code fields, so submit wh
 // The hold card's last line on a task no Work chat drives (afterResume):
 // this file's task names no source, and no wait is attached unless a test
 // says so.
-const TELL = "If it doesn't go on after Resume, tell the agent.";
-const WAITS = "The agent is waiting for Resume agent.";
+const TELL = "If it doesn't go on after Resume agent, tell the agent.";
+const WAITS = "The agent is waiting for Resume agent. If it doesn't go on, tell the agent.";
 const inControl = () => ({ notice: `You're in control · the agent can't act on ${site()}`, note: `${CLEARS} ${TELL}`, more: null, buttons: ["Resume agent"] });
 // A page the agent made itself, which no website served.
 const MADE_NOTE = "The agent made this page. It might contain malicious code. Keep sensitive information out.";
@@ -71,6 +71,18 @@ before(async () => {
     const pillOn = t => N.noticeElement(t, "zenius-control");
     const pill = () => pillOn(tab);
     const buttonsOf = el => [...(el?.querySelectorAll("button") ?? [])].map(b => b.textContent);
+    // The tasks panel's Resume line as drawn: each button name in it
+    // (its text, weight, opacity, and whether it has the button's ink), and
+    // the opacity of the words around it.
+    const panelNames = (line, button) => ({
+      names: [...(line?.querySelectorAll(".zenius-task-label") ?? [])].map(l => ({
+        text: l.textContent,
+        weight: win.getComputedStyle(l).fontWeight,
+        opacity: win.getComputedStyle(l).opacity,
+        ink: !!button && win.getComputedStyle(l).color === win.getComputedStyle(button).color,
+      })),
+      words: [...(line?.children ?? [])].filter(c => !c.classList.contains("zenius-task-label")).map(c => win.getComputedStyle(c).opacity),
+    });
     // The small text as shown, and what waits behind its '?'.
     const card = d => ({ notice: d.controlNotice, note: d.controlNote, more: d.controlMore, buttons: d.controlButtons });
     // The notice on a page that loaded afresh at the user's press: its text,
@@ -1115,10 +1127,12 @@ test("the panel's Pause: once the user typed a secret meanwhile, the row says it
         const rowEl = panelEl().querySelector('.zenius-task[data-space="' + rec.id + '"]');
         const line = rowEl?.querySelector(":scope > .zenius-task-clears");
         const box = rowEl?.querySelector(":scope > .zenius-task-actions");
+        const resume = [...box.querySelectorAll("button")].find(b => b.dataset.action === "resume");
         res.drawn = {
           text: line?.textContent ?? null,
           under: !!line && line.getBoundingClientRect().top >= box.getBoundingClientRect().bottom - 0.5,
-          resume: [...box.querySelectorAll("button")].find(b => b.dataset.action === "resume")?.textContent ?? null,
+          resume: resume?.textContent ?? null,
+          ...panelNames(line, resume),
         };
       } finally {
         if (panelEl()?.state === "open") {
@@ -1139,10 +1153,44 @@ test("the panel's Pause: once the user typed a secret meanwhile, the row says it
   assert.deepEqual(out, {
     paused: null,
     typed: line,
-    drawn: { text: line, under: true, resume: "Resume" },
+    // Resume set like the button beside it: its ink, bold, undimmed.
+    drawn: { text: line, under: true, resume: "Resume", names: [{ text: "Resume", weight: "600", opacity: "1", ink: true }], words: ["0.8"] },
     resumed: null,
     calls: [true],
   });
+});
+
+test("the tasks panel's line under a held row sets Resume agent like the row's button: once the user typed a password there, in the button's ink, bold, the words around it dimmed as before", async () => {
+  const out = await h.chrome(`${P}
+    // The strip names the one task that waits and goes straight to it: All
+    // agent tasks opens the panel.
+    const all = win.document.getElementById("zenius-strip-all");
+    const panelEl = () => win.document.getElementById("zenius-tasks-panel");
+    try {
+      await showTask();
+      UI.secretLineJustInTime = true;
+      handOff("Log in to continue");
+      await until(() => pill());
+      UI.secretTyped({ browser });
+      await until(() => UI.tasks().find(r => r.id === rec.id)?.clears);
+      all.click();
+      try {
+        await until(() => panelEl()?.state === "open");
+        const rowEl = panelEl().querySelector('.zenius-task[data-space="' + rec.id + '"]');
+        const line = rowEl?.querySelector(":scope > .zenius-task-clears");
+        const button = [...rowEl.querySelectorAll(":scope > .zenius-task-actions > button")].find(b => b.dataset.action === "handBack");
+        return { text: line?.textContent ?? null, button: button?.textContent ?? null, ...panelNames(line, button) };
+      } finally {
+        if (panelEl()?.state === "open") {
+          panelEl().hidePopup();
+          await until(() => panelEl().state === "closed");
+        }
+      }
+    } finally {
+      await cleanUp();
+    }
+  `);
+  assert.deepEqual(out, { text: CLEARS, button: "Resume agent", names: [{ text: "Resume agent", weight: "600", opacity: "1", ink: true }], words: ["0.8"] });
 });
 
 // Listed and flagged pages: the danger there is the page itself, which a

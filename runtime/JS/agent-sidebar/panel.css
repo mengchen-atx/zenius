@@ -10,6 +10,19 @@
   --danger: light-dark(#c42b1c, #ff8a80);
   --accent: AccentColor;
   --accent-fg: AccentColorText;
+  /* The accent where it's the text's own color: the accent buttons' labels,
+     their names in the sidebar's words, Open, an option's tick. A fixed
+     blue, never the user's accent, at 4.5:1 or more on each background it
+     sits on, a pill's hover included; the system's falls short there
+     (macOS's #007aff is 3.8:1 on a card in Light, Linux's #0060df 2.6:1 in
+     Dark). */
+  --accent-text: light-dark(#0058cc, #5cacff);
+  /* A filled button's blue under white words (the report card's Send):
+     fixed too, white at 6.4:1 in Light and 4.8:1 in Dark, where the button
+     still stands 3:1 off the card; under the system's accent white is
+     4.0:1 on a Mac in Light, 3.65:1 in Dark. The send arrows, icons, keep
+     the accent. */
+  --accent-fill: light-dark(#0058cc, #0a6ee8);
   --faint: light-dark(#a1a1a8, #6e6e78);
   --box-bg: light-dark(#ffffff, #26262b);
   --seg-bg: light-dark(#f0f0f3, #1f1f23);
@@ -358,7 +371,7 @@ button.icon {
   border-radius: 6px;
   background: none;
   padding: 2px 6px;
-  color: var(--accent);
+  color: var(--accent-text);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
@@ -1489,7 +1502,7 @@ body.busy .msg.user > .actions {
 
 .ask-opt.multi[aria-pressed="true"] .label::after {
   content: " ✓";
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .ask-opt .label {
@@ -1549,6 +1562,26 @@ body.busy .msg.user > .actions {
   min-width: 0;
   color: var(--muted);
   font-size: 12px;
+}
+
+/* A button's name in the sidebar's words ("Resume agent clears ...", "use
+ * Take over to sign in"): set like that button, so it reads as the
+ * button's name and not as more of the words around it (labels.mjs).
+ * label-accent for the accent buttons (the hand-off card's Resume agent,
+ * Steer, the report card's Send), label-ink for the ones in the panel's
+ * ink (the live card's Take over) and for a page card's Resume agent, a
+ * filled button in that ink. */
+.label-accent,
+.label-ink {
+  font-weight: 600;
+}
+
+.label-accent {
+  color: var(--accent-text);
+}
+
+.label-ink {
+  color: var(--fg);
 }
 
 .ask-skip,
@@ -1669,8 +1702,8 @@ body:has(#feedback:not([hidden])) #empty {
 }
 
 .fb-actions button.primary {
-  background: var(--accent);
-  color: var(--accent-fg);
+  background: var(--accent-fill);
+  color: #ffffff;
   border-color: transparent;
 }
 
@@ -2297,17 +2330,17 @@ body.dragging::after {
   flex: none;
   height: 24px;
   padding: 0 10px;
-  border: 1px solid var(--accent);
+  border: 1px solid var(--accent-text);
   border-radius: 12px;
   background: transparent;
-  color: var(--accent);
+  color: var(--accent-text);
   font: inherit;
   font-size: 12px;
   font-weight: 600;
 }
 
 .pill:hover {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  background: color-mix(in srgb, var(--accent-text) 12%, transparent);
 }
 
 #steer[hidden] {

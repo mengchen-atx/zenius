@@ -76,6 +76,22 @@ const HELPERS = `
     };
   };
   const button = (label, w = win) => [...(card(w)?.querySelectorAll("#fb-actions button") ?? [])].find(b => b.textContent === label);
+  /**
+   * The buttons the lead names, each set like it: its text, class, weight,
+   * and whether, naming one of the card's buttons, it has the accent's text
+   * color, Steer's by the box. Not the button's fill: in Dark a blue that
+   * reads on the card is too light for the button's white label.
+   */
+  const leadNames = (w = win) => {
+    const doc = card(w).ownerDocument;
+    const v = doc.defaultView;
+    return [...card(w).querySelectorAll("#fb-lead > span")].map(s => ({
+      text: s.textContent,
+      cls: s.className,
+      weight: v.getComputedStyle(s).fontWeight,
+      ink: !!button(s.textContent, w) && v.getComputedStyle(s).color === v.getComputedStyle(doc.getElementById("steer")).color,
+    }));
+  };
   /** The user's click on one of the card's buttons, once it has armed. */
   const press = async (label, w = win) => {
     const b = await until(() => {
@@ -245,7 +261,7 @@ test("a waiting report shows in the open sidebar exactly as it would be posted, 
     const doc = panelDoc();
     // The empty chat's hint is placed over the panel's middle: it gives way.
     const hint = doc.defaultView.getComputedStyle(doc.getElementById("empty")).display;
-    return { v, focusKept: focused() === before, report: A.feedbackReport, hint };
+    return { v, names: leadNames(), focusKept: focused() === before, report: A.feedbackReport, hint };
   `,
     REPORT
   );
@@ -255,6 +271,7 @@ test("a waiting report shows in the open sidebar exactly as it would be posted, 
   assert.equal(out.v.readOnly, false, "the user can edit it");
   assert.match(out.v.lead, /Nothing is sent until you press Send/);
   assert.match(out.v.lead, /public issue on github\.com\/zhuconv\/zenius/);
+  assert.deepEqual(out.names, [{ text: "Send", cls: "label-accent", weight: "600", ink: true }], "Send, set like the card's own Send");
   assert.deepEqual(out.v.buttons, ["*Send", "Not yet", "Discard"]);
   assert.equal(out.v.status, null);
   assert.ok(out.focusKept, "the card took the focus");
@@ -551,7 +568,7 @@ test("without gh, Copy and open GitHub hands the fields' text and this window to
     `
     const s = install({ report: { ...arg, canPost: false } });
     await until(() => shown(), "the card");
-    const first = view();
+    const first = { ...view(), names: leadNames() };
     await press("Copy and open GitHub");
     await until(() => view()?.status?.startsWith("Copied"), "the copied line");
     return { first, copied: view(), log: s.log };
@@ -560,6 +577,7 @@ test("without gh, Copy and open GitHub hands the fields' text and this window to
   );
   assert.deepEqual(out.first.buttons, ["*Copy and open GitHub", "Not yet", "Discard"]);
   assert.match(out.first.lead, /Nothing is sent from here/);
+  assert.deepEqual(out.first.names, [{ text: "Copy and open GitHub", cls: "label-accent", weight: "600", ink: true }], "set like the card's own button");
   assert.deepEqual(out.log, [{ action: "copyAndOpen", id: REPORT.id, args: [{ title: REPORT.title, body: REPORT.body }, "this window"] }]);
   assert.equal(out.copied.status, "Copied the body. Paste it into the issue form that opened.");
   assert.deepEqual(out.copied.buttons, ["Close"]);

@@ -21,7 +21,11 @@
  * cooldown (feedbackSync) and passes the card's actions to the runtime
  * (feedbackAction). */
 
+import { setLabelled } from "./labels.mjs";
+
 const ARM_MS = 400;
+/** The card's filled buttons the lead names, set like them (labels.mjs). */
+const LEAD_NAMES = { Send: "label-accent", "Copy and open GitHub": "label-accent" };
 // GitHub's limits, for what the user types; the runtime checks them too.
 const TITLE_MAX = 256;
 const BODY_MAX = 65536;
@@ -279,9 +283,13 @@ export function mountFeedback({ el, service, openLink }) {
     title.readOnly = body.readOnly = !["review", "duplicate", "error"].includes(phase);
     if (report) {
       const who = writer(service, report);
-      lead.textContent = report.canPost
-        ? `${who} Nothing is sent until you press Send, which posts it as you, as a public issue on github.com/${report.repo}.`
-        : `${who} Nothing is sent from here: Copy and open GitHub copies the body and opens a public issue form on github.com/${report.repo}.`;
+      setLabelled(
+        lead,
+        report.canPost
+          ? `${who} Nothing is sent until you press Send, which posts it as you, as a public issue on github.com/${report.repo}.`
+          : `${who} Nothing is sent from here: Copy and open GitHub copies the body and opens a public issue form on github.com/${report.repo}.`,
+        LEAD_NAMES
+      );
     }
     status.textContent = statusText();
     status.hidden = !status.textContent;

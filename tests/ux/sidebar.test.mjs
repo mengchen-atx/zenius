@@ -4989,6 +4989,8 @@ test("zenius's Open on a task another agent drives, while it waits for the user,
           show: shown(el("handoff-show")),
           resume: shown(el("handoff-resume")),
           after: shown(el("handoff-after")) ? el("handoff-after").textContent : null,
+          // The button the line names, set like it: the card's Resume agent's ink, bold.
+          afterNames: [...el("handoff-after").querySelectorAll("span")].map(s => ({ text: s.textContent, cls: s.className, weight: doc.defaultView.getComputedStyle(s).fontWeight, ink: doc.defaultView.getComputedStyle(s).color === doc.defaultView.getComputedStyle(el("handoff-resume")).color })),
         };
         res.needsCard = !!doc.querySelector(".ext-needs");
         // Show tab: the task's page, and the sidebar stays on the task.
@@ -5032,7 +5034,8 @@ test("zenius's Open on a task another agent drives, while it waits for the user,
         show: true,
         resume: true,
         // No wait is attached: what comes after Resume agent (afterResume).
-        after: `If it doesn't go on after Resume, tell ${iso("Claude Code")} in ${iso("zenius-eval")}.`,
+        after: `If it doesn't go on after Resume agent, tell ${iso("Claude Code")} in ${iso("zenius-eval")}.`,
+        afterNames: [{ text: "Resume agent", cls: "label-accent", weight: "600", ink: true }],
       },
       "the agent's whole message goes in as text, by the Work chat's card's own path (renderHandOff's textContent)"
     );
@@ -5169,11 +5172,11 @@ test("a task another agent drives: its hand-off card in the sidebar and its pill
     `,
       { id }
     );
-    const tell = `If it doesn't go on after Resume, tell ${iso("Codex")} on ${iso("laptop/t5x")}.`;
-    const waits = "The agent is waiting for Resume agent.";
+    const tell = `If it doesn't go on after Resume agent, tell ${iso("Codex")} on ${iso("laptop/t5x")}.`;
+    const waits = `The agent is waiting for Resume agent. If it doesn't go on, tell ${iso("Codex")} on ${iso("laptop/t5x")}.`;
     const words = `The agent says: “${iso("Sign in to your account")}”.`;
     assert.deepEqual(out.tell, { card: tell, pill: `${words} ${tell}` }, "no wait: both cards say to tell the agent where it runs");
-    assert.deepEqual(out.waits, { card: waits, pill: `${words} ${waits}` }, "a wait attached: both say something waits");
+    assert.deepEqual(out.waits, { card: waits, pill: `${words} ${waits}` }, "a wait attached: both say something waits, then where to tell the agent if it doesn't go on (issue #5)");
     assert.deepEqual(out.gone, out.tell, "the wait gone: back to telling the agent");
   } finally {
     await chrome(`const s = win.ucAgentSidebar.AgentService.zenius().spaces; const rec = s.peek(arg.id); if (rec && rec.ownership !== "agent") s.setOwnership(rec, "agent", { source: "user" }); return true;`, { id }).catch(() => {});
@@ -5231,6 +5234,8 @@ test("the hand-off card's 'This step shows a secret', as on zenius's pill: with 
             }
           : null,
         clears: shown(el("handoff-clears")) ? el("handoff-clears").textContent : null,
+        // The button the line names, set like it: the card's Resume agent's ink, bold.
+        ...(shown(el("handoff-clears")) ? { names: [...el("handoff-clears").querySelectorAll("span")].map(s => ({ text: s.textContent, cls: s.className, weight: doc.defaultView.getComputedStyle(s).fontWeight, ink: doc.defaultView.getComputedStyle(s).color === doc.defaultView.getComputedStyle(el("handoff-resume")).color })) } : {}),
         pill: UI.describe(rec).controlToggle?.checked ?? null,
       });
       // The box as drawn: zenius's own, the same on every platform (macOS's
@@ -5342,13 +5347,14 @@ test("the hand-off card's 'This step shows a secret', as on zenius's pill: with 
     const secret = "Resume agent clears the page the agent handed you, so copy what you need from it first. Until then, the agent can't take it back.";
     assert.deepEqual(out.none, { box: null, clears: null, pill: null }, "no such call in zenius: no box");
     assert.deepEqual(out.off, { box, clears: null, pill: false }, "the box, unticked, on both cards");
-    assert.deepEqual(out.on, { box: { ...box, checked: true }, clears: secret, pill: true, calls: [true] });
+    const names = [{ text: "Resume agent", cls: "label-accent", weight: "600", ink: true }];
+    assert.deepEqual(out.on, { box: { ...box, checked: true }, clears: secret, names, pill: true, calls: [true] });
     assert.deepEqual(out.offAgain, { ...out.off, calls: [true, false] }, "unticked: as before");
-    assert.deepEqual(out.pillOn, { box: { ...box, checked: true }, clears: secret, pill: true, calls: [true, false, true] }, "the pill's tick: the card follows");
+    assert.deepEqual(out.pillOn, { box: { ...box, checked: true }, clears: secret, names, pill: true, calls: [true, false, true] }, "the pill's tick: the card follows");
     assert.deepEqual(out.pillOff, { ...out.off, calls: [true, false, true, false] }, "the pill's untick: the card follows");
     assert.deepEqual(
       out.agents,
-      { box: { ...box, checked: true, fixed: true, sign: "set by the agent" }, clears: secret, pill: true, calls: 4 },
+      { box: { ...box, checked: true, fixed: true, sign: "set by the agent" }, clears: secret, names, pill: true, calls: 4 },
       "the agent's own mark: ticked at full strength with its sign, and a click changes nothing"
     );
     assert.deepEqual(out.resuming, { fixed: true, opacity: "0.45" }, "fixed, and dimmed, from Resume agent's press");
@@ -5429,8 +5435,8 @@ test("a terminal agent's real wait (zenius wait): both cards say something waits
       { id, want, ms, resume }
     );
   const strip = ({ ms, ...seen }) => seen;
-  const tell = `If it doesn't go on after Resume, tell ${iso("Claude Code")} in ${iso("zenius-eval")}.`;
-  const waits = "The agent is waiting for Resume agent.";
+  const tell = `If it doesn't go on after Resume agent, tell ${iso("Claude Code")} in ${iso("zenius-eval")}.`;
+  const waits = `The agent is waiting for Resume agent. If it doesn't go on, tell ${iso("Claude Code")} in ${iso("zenius-eval")}.`;
   const words = `The agent says: “${iso("Sign in to your account")}”.`;
   const both = (line, waiting) => ({ ok: true, card: line, pill: `${words} ${line}`, waiting });
   try {
@@ -5459,7 +5465,7 @@ test("a terminal agent's real wait (zenius wait): both cards say something waits
 
     // The agent's wait, then the user's Resume agent on the sidebar's card.
     const first = wait();
-    assert.deepEqual(strip(await cards("waiting", { resume: true })), both(waits, true), "while zenius wait runs: both cards say something waits");
+    assert.deepEqual(strip(await cards("waiting", { resume: true })), both(waits, true), "while zenius wait runs: both cards say something waits, then where to tell the agent if it doesn't go on");
     const resumed = await within(first.ended, 15000, "zenius wait after Resume agent");
     assert.equal(resumed.code, 0, `zenius wait ends with exit 0 at the hand back: ${JSON.stringify(resumed)}`);
     assert.match(resumed.out, new RegExp(`takeOverTaskSpace\\(${id}\\)`), "it names the agent's next step");
@@ -8487,6 +8493,142 @@ test("the sidebar reads as one area, like the page's box beside it: no padding, 
   assert.deepEqual(out, { light: one, dark: one });
 });
 
+// The accent as text read 2.6:1 on the hand-off card in Dark (AccentColor's
+// #0060df on #33281e), and a Mac's own accent reads 3.8:1 there in Light
+// (#007aff), as does the white Send on it: each place the accent colors
+// text, and the filled Send, on the backgrounds painted under them, hovered
+// too, in both themes. A queued row, the report card, the names and a
+// ticked option show only with their state: probes in the same containers,
+// taken out after.
+test("the accent's text (its buttons' labels, their names in the sidebar's words, Open, a ticked option's mark) and the report card's filled Send read at 4.5:1 or more on the backgrounds under them, hovered too, in the light and dark themes", async () => {
+  await useMock();
+  const out = await chrome(`
+    const tab = await S.openTab(${JSON.stringify(`${www()}/article.html`)});
+    const res = {};
+    const dark = {};
+    const probes = [];
+    // Each theme is Zen's own Light or Dark, as tests/mac's inTheme sets it.
+    const THEME_PREFS = ["zen.view.window.scheme", "ui.systemUsesDarkTheme"];
+    const was = Object.fromEntries(THEME_PREFS.map(p => [p, Services.prefs.prefHasUserValue(p) ? Services.prefs.getIntPref(p) : null]));
+    try {
+      await S.openPanel();
+      const doc = S.panelDoc();
+      const view = doc.defaultView;
+      const id = x => doc.getElementById(x);
+      const canvas = doc.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      // Each color over the last, as the panel paints its layers.
+      const paint = colors => {
+        ctx.clearRect(0, 0, 1, 1);
+        for (const c of colors) {
+          ctx.fillStyle = "rgba(1, 2, 3, 0.5)";
+          const unset = ctx.fillStyle;
+          ctx.fillStyle = c;
+          if (ctx.fillStyle === unset) {
+            throw new Error("a color the canvas can't read: " + c);
+          }
+          ctx.fillRect(0, 0, 1, 1);
+        }
+        return [...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+      };
+      const lin = c => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4);
+      const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+      const ratio = (a, b) => {
+        const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+        return Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100;
+      };
+      // The text's contrast with what's painted under it: the backgrounds
+      // from the root down, its own included.
+      const measure = (el, pseudo = null) => {
+        if (!el?.isConnected) {
+          return null;
+        }
+        const layers = ["white"];
+        for (let e = el; e; e = e.parentElement) {
+          layers.splice(1, 0, view.getComputedStyle(e).backgroundColor);
+        }
+        return ratio(paint([...layers, view.getComputedStyle(el, pseudo).color]), paint(layers));
+      };
+      const hovered = el => {
+        win.InspectorUtils.addPseudoClassLock(el, ":hover");
+        try {
+          return measure(el);
+        } finally {
+          win.InspectorUtils.removePseudoClassLock(el, ":hover");
+        }
+      };
+      const probe = (parent, tag, className, text = "") => {
+        const e = Object.assign(doc.createElement(tag), { className, textContent: text });
+        parent.append(e);
+        probes.push(e);
+        return e;
+      };
+      for (const theme of ["light", "dark"]) {
+        Services.prefs.setIntPref("zen.view.window.scheme", theme === "dark" ? 0 : 1);
+        Services.prefs.setIntPref("ui.systemUsesDarkTheme", theme === "dark" ? 1 : 0);
+        await S.sleep(600);
+        dark[theme] = view.matchMedia("(prefers-color-scheme: dark)").matches;
+        try {
+          const lead = probe(id("feedback"), "div", "fb-lead");
+          const send = probe(probe(id("feedback"), "div", "fb-actions"), "button", "primary", "Send");
+          const option = probe(doc.body, "button", "ask-opt multi");
+          option.setAttribute("aria-pressed", "true");
+          const buttons = {
+            "the hand-off card's Resume agent": id("handoff-resume"),
+            "Keep control": id("handback-keep"),
+            "Steer by the box": id("steer"),
+            "Steer on a queued row": probe(probe(id("queue-list"), "li", ""), "button", "pill", "Steer"),
+            Open: id("earlier-open"),
+            "the report card's Send": send,
+          };
+          const words = {
+            "a name on the hand-off card": probe(id("handoff-after"), "span", "label-accent", "Resume agent"),
+            "a name in the line over the box": probe(id("handback-text"), "span", "label-accent", "Steer"),
+            "a name on the report card": probe(lead, "span", "label-accent", "Send"),
+          };
+          res[theme] = {};
+          for (const [name, el] of Object.entries(buttons)) {
+            res[theme][name] = { text: measure(el), hovered: hovered(el) };
+          }
+          for (const [name, el] of Object.entries(words)) {
+            res[theme][name] = { text: measure(el) };
+          }
+          res[theme]["a ticked option's mark"] = { text: measure(probe(option, "span", "label", "Option"), "::after") };
+        } finally {
+          for (const e of probes.splice(0)) {
+            e.remove();
+          }
+        }
+      }
+    } finally {
+      for (const [p, v] of Object.entries(was)) {
+        if (v === null) {
+          Services.prefs.clearUserPref(p);
+        } else {
+          Services.prefs.setIntPref(p, v);
+        }
+      }
+      win.gBrowser.removeTab(tab, { animate: false });
+    }
+    return { res, dark };
+  `);
+  assert.deepEqual(out.dark, { light: false, dark: true }, "the sidebar took each theme");
+  assert.deepEqual(Object.keys(out.res), ["light", "dark"]);
+  const low = [];
+  for (const [theme, places] of Object.entries(out.res)) {
+    assert.equal(Object.keys(places).length, 10, `${theme}: every place measured`);
+    for (const [name, states] of Object.entries(places)) {
+      for (const [state, value] of Object.entries(states)) {
+        if (!(value >= 4.5)) {
+          low.push(`${theme}, ${name}${state === "hovered" ? ", hovered" : ""}: ${value}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(low, [], JSON.stringify(out.res));
+});
+
 // The send button is a small up arrow.
 test("Send is zenius's own small up arrow (send.svg) in the question box and in the edit box: a round button named Send, the arrow a mask in its text color; Stop stays a square", async () => {
   await useMock();
@@ -10231,6 +10373,13 @@ test("an ask for a one-time code as agents write it reads as one for a password 
       await S.until(() => cardOf()?.classList.contains("ask") && cards().length === 1);
       await S.sleep(200);
       seen.card = { look: look(cardOf()), guard: guard(cardOf()), field: cardOf().querySelector("input.ask-secret")?.placeholder ?? null, box: $("input").placeholder };
+      // Take over, the live card's button in the panel's ink, set like it.
+      seen.guardNames = [...cardOf().querySelectorAll(".ask-guard > span")].map(s => ({
+        text: s.textContent,
+        cls: s.className,
+        weight: view.getComputedStyle(s).fontWeight,
+        ink: view.getComputedStyle(s).color === view.getComputedStyle(doc.body).color,
+      }));
       const field = cardOf().querySelector("input.ask-secret");
       if (field) {
         field.value = "774201";
@@ -10256,6 +10405,7 @@ test("an ask for a one-time code as agents write it reads as one for a password 
   const all = JSON.stringify(out);
   assert.deepEqual(out.wrong, [], "asks read wrongly as for, or not for, a code");
   assert.equal(out.card.guard, "Passwords and codes go into the site itself: use Take over to sign in.", all);
+  assert.deepEqual(out.guardNames, [{ text: "Take over", cls: "label-ink", weight: "600", ink: true }], all);
   assert.deepEqual(out.card.look.questions, [{
     header: "Code",
     text: TEXT,
@@ -11354,6 +11504,20 @@ const HANDBACK = `
     return el.hidden ? null : el.querySelector("#handback-text").textContent;
   };
   const keep = () => S.panelDoc().getElementById("handback-keep");
+  // Each button the line names, set like it: its text and class, whether
+  // it's bold, and whether it has that button's ink (Steer's, by the box;
+  // for the page card's Resume agent, a filled button in the card's ink,
+  // the panel's).
+  const lineNames = () => {
+    const doc = S.panelDoc();
+    const color = e => doc.defaultView.getComputedStyle(e).color;
+    return [...doc.querySelectorAll("#handback-text > span")].map(s => ({
+      text: s.textContent,
+      cls: s.className,
+      weight: doc.defaultView.getComputedStyle(s).fontWeight,
+      ink: color(s) === color(s.textContent === "Steer" ? doc.getElementById("steer") : doc.body),
+    }));
+  };
   const answers = conv => conv.messages.filter(m => m.role === "assistant").length;
   const answerAfter = async (conv, n) => {
     await S.until(() => !conv.busy && answers(conv) > n, 30000);
@@ -11439,7 +11603,7 @@ test("Keep control: the send goes and the task stays the user's, for this hold o
       await S.until(() => line()?.startsWith("Sending gives"), 5000);
       keep().click();
       await S.until(() => line()?.startsWith("You keep control"), 5000);
-      const kept = { line: line(), pressed: keep().getAttribute("aria-pressed") };
+      const kept = { line: line(), names: lineNames(), pressed: keep().getAttribute("aria-pressed") };
       const n = answers(conv);
       V.send("READAGAIN");
       const answer = await answerAfter(conv, n);
@@ -11455,6 +11619,7 @@ test("Keep control: the send goes and the task stays the user's, for this hold o
     }
   `);
   assert.equal(out.kept.line, `You keep control of ${iso("127.0.0.1")}: sending doesn't give it back. Resume agent on the page's card does.`);
+  assert.deepEqual(out.kept.names, [{ text: "Resume agent", cls: "label-ink", weight: "600", ink: true }], "the page card's button, set like it");
   assert.equal(out.kept.pressed, "true");
   assert.equal(out.answer, "I couldn't read the page again.", "the page stayed the user's");
   assert.equal(out.held, "takeover");
@@ -11601,7 +11766,7 @@ test("while the agent's turn runs, the line says Steer gives the site back and E
       await S.until(() => line()?.startsWith("Sending gives"), 5000);
       // A turn that runs, from the glue's submit, which gives nothing back.
       g.submit(conv, { question: "SLOW" });
-      const busy = await S.until(() => (conv.busy && line()?.startsWith("The agent's turn is running") ? { line: line(), keep: !keep().hidden } : null), 10000);
+      const busy = await S.until(() => (conv.busy && line()?.startsWith("The agent's turn is running") ? { line: line(), names: lineNames(), keep: !keep().hidden } : null), 10000);
       V.type("READAGAIN");
       if (!(await S.until(() => !V.$("steer").hidden, 5000, { soft: true }))) throw new Error("no Steer");
       V.$("steer").click();
@@ -11619,6 +11784,8 @@ test("while the agent's turn runs, the line says Steer gives the site back and E
   `);
   assert.deepEqual(out.busy, {
     line: `The agent's turn is running: Steer gives ${iso("127.0.0.1")} back to ${iso(out.agent)} now. Enter waits for the turn to end and gives nothing back. Password, card and code fields there are cleared, so submit what you type first.`,
+    // Steer, set like the accent pill by the box.
+    names: [{ text: "Steer", cls: "label-accent", weight: "600", ink: true }],
     keep: true,
   });
   assert.equal(out.steered, "Steered: READAGAIN");

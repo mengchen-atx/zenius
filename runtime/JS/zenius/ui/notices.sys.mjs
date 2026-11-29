@@ -22,7 +22,7 @@
 
 import { ensureStyles } from "chrome://userscripts/content/zenius/ui/styles.sys.mjs";
 import { isTabVisible } from "chrome://userscripts/content/zenius/ui/visibility.sys.mjs";
-import { isOneIsolate } from "chrome://userscripts/content/zenius/ui/text.sys.mjs";
+import { isOneIsolate, partsText } from "chrome://userscripts/content/zenius/ui/text.sys.mjs";
 
 const lazy = {};
 ChromeUtils.defineESModuleGetters(lazy, {
@@ -44,6 +44,13 @@ const ARM_MS = 400;
  * change of the focused button's description, every second of a countdown.
  */
 const DESC_FOCUSED_MS = 30_000;
+
+/**
+ * A note's words: text, or text with the names of buttons in it
+ * (text.sys.mjs's labelParts), each set like a button's label.
+ *
+ * @typedef {string|Array<string|{label: string}>} NoticeText
+ */
 
 /**
  * @typedef {object} NoticeButton
@@ -80,9 +87,9 @@ const DESC_FOCUSED_MS = 30_000;
  *   never cut (the hold cards: Zen's compact mode may hide the URL bar)
  * @property {number} [until]  epoch ms the countdown runs to
  * @property {"agent"|"user"|"attention"} [tone]  the dot's color
- * @property {string} [note]  a line under the title row, cut off at one
+ * @property {NoticeText} [note]  a line under the title row, cut off at one
  *   line with a '?' that opens the rest
- * @property {string} [more]  more of the note, behind its '?' at any width
+ * @property {NoticeText} [more]  more of the note, behind its '?' at any width
  * @property {NoticeButton[]} [buttons]
  * @property {NoticeToggle} [toggle]  a checkbox in the buttons' row,
  *   drawn before them, reached after them
@@ -330,11 +337,11 @@ function fill(entry, tab, value) {
     row.className = "zenius-card-noterow";
     note = doc.createElementNS(XHTML_NS, "span");
     note.className = "zenius-card-note";
-    note.append(opts.note);
+    note.append(...noteNodes(doc, opts.note));
     if (opts.more) {
       const more = doc.createElementNS(XHTML_NS, "span");
       more.className = "zenius-card-note-more";
-      more.textContent = opts.more;
+      more.append(...noteNodes(doc, opts.more));
       note.append(" ", more);
     }
     row.append(note, moreIcon(el));
@@ -685,7 +692,28 @@ function watchSite(entry) {
  */
 function labelFor(opts, detail) {
   const label = `${detail ? `${opts.title}, ${detail}` : opts.title}${opts.site ? `, on ${opts.site}` : ""}`;
-  return opts.note ? `${label}. ${[opts.note, opts.more].filter(Boolean).join(" ")}` : label;
+  return opts.note ? `${label}. ${[opts.note, opts.more].filter(Boolean).map(partsText).join(" ")}` : label;
+}
+
+/**
+ * A note's words as nodes: each button's name in a span of its own, set
+ * like the pill's own button labels (.zenius-card-label), so it doesn't
+ * read as more of the note's words. A screen reader reads it as text.
+ *
+ * @param {Document} doc
+ * @param {NoticeText} text
+ * @returns {Array<string|Element>}
+ */
+function noteNodes(doc, text) {
+  return (typeof text === "string" ? [text] : text).map(part => {
+    if (typeof part === "string") {
+      return part;
+    }
+    const name = doc.createElementNS(XHTML_NS, "span");
+    name.className = "zenius-card-label";
+    name.textContent = part.label;
+    return name;
+  });
 }
 
 /**

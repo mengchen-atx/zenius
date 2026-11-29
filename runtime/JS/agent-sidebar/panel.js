@@ -13,6 +13,7 @@ import { marked } from "./vendor/marked.esm.js";
 import { imageFromClipboard, kindOf, readAttachment, Refused } from "./attachments.mjs";
 import { copyText, extensionFor, fileName, saveText } from "./saving.mjs";
 import { mountFeedback } from "./feedback.mjs";
+import { isolated, setLabelled } from "./labels.mjs";
 
 const { AgentService, USER_SEND, editLossText, isCredentialAsk, MODEL_OPTION, EFFORT_OPTIONS, optionValues, concreteModel, modelGeneration, newestModels, STATE_LABELS, age, ago, remoteSource, remoteEnd, accountsLeftLine, taskName, SCRIPT_LINES_FIRST } = ChromeUtils.importESModule(
   new URL("AgentService.sys.mjs", import.meta.url).href
@@ -545,6 +546,8 @@ function fillQuestion(el, message) {
 
 /** The card's own line on an ask for a password or a code, which nothing the agent sends can change. */
 const CREDENTIAL_LINE = "Passwords and codes go into the site itself: use Take over to sign in.";
+/** Its Take over, the live card's button in the panel's ink, set like it (labels.mjs). */
+const CREDENTIAL_NAMES = { "Take over": "label-ink" };
 
 /** Who asks: an MCP server's name for its form (message.from), else the chat's agent. */
 function askerOf(message) {
@@ -669,7 +672,9 @@ function fillAsk(el, message) {
   // tasks may run on different agents.
   const parts = [div("ask-title", `${askerOf(message)} asks`)];
   if (isCredentialAsk(message)) {
-    parts.push(div("ask-guard", CREDENTIAL_LINE));
+    const guard = div("ask-guard");
+    setLabelled(guard, CREDENTIAL_LINE, CREDENTIAL_NAMES);
+    parts.push(guard);
   }
   if (message.title) {
     parts.push(div("ask-lead", message.title));
@@ -2548,6 +2553,12 @@ let handBackRun = null;
 
 /** What a send that gives the task back clears, in the hold card's words. */
 const HANDBACK_CLEARS = "Password, card and code fields there are cleared, so submit what you type first.";
+/**
+ * The buttons the line names, each set like itself (labels.mjs): the
+ * page card's Resume agent, a filled button in the card's ink, and Steer,
+ * the accent pill by the box.
+ */
+const HANDBACK_NAMES = { "Resume agent": "label-ink", Steer: "label-accent" };
 
 /**
  * Does the user's press send the message to the agent now, as submit
@@ -2581,8 +2592,8 @@ function renderHandBack() {
     return;
   }
   const state = glue.sendHandBack?.(conv) ?? null;
-  const agent = `\u2068${AgentService.agentName(conv)}\u2069`;
-  const site = state?.applies && state.site ? `\u2068${state.site}\u2069` : null;
+  const agent = isolated(AgentService.agentName(conv));
+  const site = (state?.applies && state.site && isolated(state.site)) || null;
   // The line says what the user's Enter and Steer do now: while the agent's
   // turn runs, Enter queues the message and gives nothing back.
   const enter = goesNow(conv, false);
@@ -2602,7 +2613,7 @@ function renderHandBack() {
   } else {
     text = "You have control of this task's pages: sending doesn't give them back. Resume agent on the page's card does.";
   }
-  els.handbackText.textContent = text;
+  setLabelled(els.handbackText, text, HANDBACK_NAMES);
   els.handbackKeep.hidden = !site || giving || !(enter || steer || conv.keepControl);
   els.handbackKeep.setAttribute("aria-pressed", String(!!conv.keepControl));
   els.input.setAttribute("aria-describedby", "handback-text");
@@ -3181,6 +3192,9 @@ function liveState() {
   return { rec, tab, held, live: !!conv.busy && !held && rec.ownership === "agent" };
 }
 
+/** The hand-off card's Resume agent, an accent pill, as its lines name it (labels.mjs). */
+const HANDOFF_NAMES = { "Resume agent": "label-accent" };
+
 /**
  * The agent's hand-off card, before the live card at the end of a Work chat
  * (the user's pick): from the task's state (AgentService.handOff), so it
@@ -3199,7 +3213,8 @@ function liveState() {
  * on zenius's pill (ZeniusUI.secretToggle). When the agent marked it, it's
  * ticked at full strength with "set by the agent", and a click changes
  * nothing: a dimmed box would read as off. The user's own is dimmed while
- * Resume agent is under way.
+ * Resume agent is under way. zenius's lines set the name of the card's
+ * Resume agent like that button (HANDOFF_NAMES).
  */
 function renderHandOff() {
   const off = conv?.kind === "work" && !conv.scope ? AgentService.handOff(conv) : null;
@@ -3211,9 +3226,9 @@ function renderHandOff() {
   els.handoffWords.hidden = !off.message;
   els.handoffWords.textContent = off.message ? `\u2068${off.message}\u2069` : "";
   els.handoffClears.hidden = !off.clears;
-  els.handoffClears.textContent = off.clears ?? "";
+  setLabelled(els.handoffClears, off.clears ?? "", HANDOFF_NAMES);
   els.handoffAfter.hidden = !off.after;
-  els.handoffAfter.textContent = off.after ?? "";
+  setLabelled(els.handoffAfter, off.after ?? "", HANDOFF_NAMES);
   els.handoffSecret.hidden = !off.secret;
   els.handoffSecretBox.checked = !!off.secret?.checked;
   const agents = off.secret?.by === "agent";

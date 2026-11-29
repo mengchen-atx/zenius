@@ -43,7 +43,7 @@ import {
 import { watchMutedTabs } from "chrome://userscripts/content/zenius/ui/muted.sys.mjs";
 import { BACK_KEY_WORDS, Watches } from "chrome://userscripts/content/zenius/ui/watch.sys.mjs";
 import { setTaskTag, watchTaskTags } from "chrome://userscripts/content/zenius/ui/tasktags.sys.mjs";
-import { isolate } from "chrome://userscripts/content/zenius/ui/text.sys.mjs";
+import { isolate, joinParts, labelParts, partsText } from "chrome://userscripts/content/zenius/ui/text.sys.mjs";
 import { isTabVisible } from "chrome://userscripts/content/zenius/ui/visibility.sys.mjs";
 import { reportRefused } from "chrome://userscripts/content/zenius/observe/refusals.sys.mjs";
 import { isDevicePrompt, watchPermissionPrompts } from "chrome://userscripts/content/zenius/ui/permissions.sys.mjs";
@@ -178,8 +178,9 @@ export const PILL_SECRET_TOGGLE = "Shows a secret";
 export const SECRET_AGENT_SIGN = "set by the agent";
 /**
  * A hold card's last line on a task no Work chat of the agent sidebar
- * drives, while some client waits for control of it (ZeniusUI.afterResume).
- * That needn't be the task's own agent, so it says no more.
+ * drives, while some client waits for control of it (ZeniusUI.afterResume),
+ * before where to tell the agent if it doesn't go on (tellAgentLine). The
+ * client needn't be the task's own agent, so it says no more.
  */
 export const AGENT_WAITS_LINE = "The agent is waiting for Resume agent.";
 /**
@@ -820,12 +821,12 @@ class UiController {
    * agent sidebar drives, for the agent's hand-off and the user's own Take
    * over. Its agent runs in a terminal, an IDE or a script, which zenius
    * can't reach: it learns of a Resume at its next call, or from a wait for
-   * control it left running (zenius wait, or MCP's wait). With the core's
-   * rec.agentWaiting, AGENT_WAITS_LINE, since some client waits; else
-   * tellAgentLine, which holds either way, so the card can say it first:
-   * an agent starts its wait in its next call, after its hand-off or once
-   * the user's Take over refuses that call. The agent sidebar's hand-off
-   * card has the same line.
+   * control it left running (zenius wait, or MCP's wait). tellAgentLine
+   * says where to tell it if it doesn't go on, which holds either way, so
+   * the card can say it first: an agent starts its wait in its next call,
+   * after its hand-off or once the user's Take over refuses that call. With
+   * the core's rec.agentWaiting, AGENT_WAITS_LINE comes first, since some
+   * client waits. The agent sidebar's hand-off card has the same line.
    *
    * Null for a page's permission prompt and any other state, for a Work
    * chat's task (its agent hears its Resume through the sidebar), and with
@@ -841,7 +842,7 @@ class UiController {
     if (this.#drivenBySidebar(rec) !== false) {
       return null;
     }
-    return rec.agentWaiting === true ? AGENT_WAITS_LINE : tellAgentLine(rec.source);
+    return tellAgentLine(rec.source, rec.agentWaiting === true);
   }
 
   /**
@@ -1809,10 +1810,13 @@ class UiController {
     // that it can't act.
     const after = this.afterResume(rec);
     ui.afterShown = after;
+    // zenius's own lines name Resume agent, set like the button; the
+    // agent's words stay as it wrote them.
+    const named = text => text && labelParts(text, ["Resume agent"]);
     showNotice(tab, CONTROL_NOTICE, {
       ...card,
       ...(after && source === "user" ? { detail: CANT_ACT_DETAIL } : {}),
-      note: [lead ?? lines.join(" "), after].filter(Boolean).join(" ") || undefined,
+      note: namingButtons(joinParts(lead ? named(lead) : lines.join(" "), named(after))),
       more: (lead && lines.join(" ")) || undefined,
       buttons: [{ label: "Resume agent", primary: true, onClick: () => this.#handBack(rec) }],
       ...(toggle
@@ -2867,7 +2871,8 @@ class UiController {
     );
     showNotice(tab, LOCALNET_NOTICE, card);
     if (win === Services.wm.getMostRecentWindow("navigator:browser") && isTabVisible(tab)) {
-      this.#announce(`${card.title}: ${card.detail}. ${[card.note, card.more].filter(Boolean).join(" ")}`, win);
+      // Its '?' text names its Add to allowlist (labelParts): heard as text.
+      this.#announce(`${card.title}: ${card.detail}. ${[card.note, card.more].filter(Boolean).map(partsText).join(" ")}`, win);
     }
   }
 
@@ -4259,7 +4264,7 @@ class UiController {
       taskBadge: this.#taskBadges.has(rec.id) ? { ...this.#taskBadges.get(rec.id) } : null,
       prompt: prompt && { typed: prompt.typed, inputs: prompt.inputs },
       controlNotice: ui.noticeTab ? noticeText(ui.noticeTab, CONTROL_NOTICE) : null,
-      controlNote: ui.noticeTab ? (noticeElement(ui.noticeTab, CONTROL_NOTICE)?.querySelector(".zenius-card-note")?.firstChild?.textContent ?? null) : null,
+      controlNote: ui.noticeTab ? noteLine(noticeElement(ui.noticeTab, CONTROL_NOTICE)) : null,
       controlMore: ui.noticeTab ? (noticeElement(ui.noticeTab, CONTROL_NOTICE)?.querySelector(".zenius-card-note-more")?.textContent ?? null) : null,
       controlButtons: ui.noticeTab
         ? [...(noticeElement(ui.noticeTab, CONTROL_NOTICE)?.querySelectorAll("button") ?? [])].map(b => b.textContent)
@@ -4325,22 +4330,57 @@ function agentSays(text) {
 }
 
 /**
- * A hold card's last line on a task no Work chat drives, with no wait
- * attached (ZeniusUI.afterResume), true whether or not the agent's wait
- * comes: "If it doesn't go on after Resume, tell Claude Code in
- * zenius-eval.", or "on laptop/t5x" when its caller runs in an hc terminal,
- * and "the agent" for one with no name. The source is the core's (each field
- * in the remote labels' set), each part isolated, as the agent sidebar's
- * sourceParts says it.
+ * A hold card's last line on a task no Work chat drives
+ * (ZeniusUI.afterResume), true whether or not the agent's wait comes: "If
+ * it doesn't go on after Resume agent, tell Claude Code in zenius-eval.", or "on
+ * laptop/t5x" when its caller runs in an hc terminal, and "the agent" for
+ * one with no name. With a wait attached (`waiting`), AGENT_WAITS_LINE and
+ * then "If it doesn't go on, tell ...": a wait says a client waits, not that
+ * the agent's host wakes it when the wait ends. In issue #5 a Codex agent's
+ * wait ended at Resume agent, and nothing woke Codex. The source is the
+ * core's (each field in the remote labels' set), each part isolated, as the
+ * agent sidebar's sourceParts says it.
  *
  * @param {{terminal?: string, agent?: string, folder?: string}|null|undefined} source
+ * @param {boolean} [waiting]
  * @returns {string}
  */
-export function tellAgentLine(source) {
+export function tellAgentLine(source, waiting = false) {
   const part = key => (typeof source?.[key] === "string" ? isolate(source[key]) : "");
   const [terminal, agent, folder] = [part("terminal"), part("agent"), part("folder")];
   const who = agent || "the agent";
-  return `If it doesn't go on after Resume, tell ${terminal ? `${who} on ${terminal}` : folder ? `${who} in ${folder}` : who}.`;
+  const tell = `tell ${terminal ? `${who} on ${terminal}` : folder ? `${who} in ${folder}` : who}.`;
+  return waiting ? `${AGENT_WAITS_LINE} If it doesn't go on, ${tell}` : `If it doesn't go on after Resume agent, ${tell}`;
+}
+
+/**
+ * A pill's note from labelParts' pieces: the pieces where they name a
+ * button, so the pill sets each name like that button; else the text as
+ * it is; undefined for none.
+ *
+ * @param {Array<string|{label: string}>} parts
+ * @returns {string|Array<string|{label: string}>|undefined}
+ */
+function namingButtons(parts) {
+  return parts.some(p => typeof p !== "string") ? parts : partsText(parts) || undefined;
+}
+
+/**
+ * A pill's note as it reads before the '?' text (describe's controlNote):
+ * its words and button names, without the `more` after them.
+ *
+ * @param {Element|null|undefined} card
+ * @returns {string|null}
+ */
+function noteLine(card) {
+  const note = card?.querySelector(".zenius-card-note");
+  if (!note) {
+    return null;
+  }
+  const nodes = [...note.childNodes];
+  const more = nodes.findIndex(n => n.classList?.contains("zenius-card-note-more"));
+  // The space before the `more` span is the note's own, not its words.
+  return (more < 0 ? nodes : nodes.slice(0, more - 1)).map(n => n.textContent).join("");
 }
 
 /**
@@ -4497,17 +4537,19 @@ export function localNetCard({ host, typed }, actions = {}) {
   } else {
     more = "It's on your local network.";
   }
+  const buttons = [
+    { label: "Open it yourself", primary: true, onClick: actions.own ?? (() => {}) },
+    ...(allow ? [{ label: "Add to allowlist", onClick: allow }] : []),
+    { label: "Dismiss", icon: "close", onClick: actions.dismiss ?? (() => {}) },
+  ];
   return {
     title: "Network access denied",
     detail: isolate(host.length > MAX_HOST_CHARS ? `…${host.slice(1 - MAX_HOST_CHARS)}` : host),
     note: `The current network policy doesn't allow agents to access ${isolate(host)}.`,
-    more,
+    // "Add to allowlist lets every agent tab reach it": that button, set like it.
+    more: namingButtons(labelParts(more, buttons.filter(b => !b.icon).map(b => b.label))),
     tone: "attention",
-    buttons: [
-      { label: "Open it yourself", primary: true, onClick: actions.own ?? (() => {}) },
-      ...(allow ? [{ label: "Add to allowlist", onClick: allow }] : []),
-      { label: "Dismiss", icon: "close", onClick: actions.dismiss ?? (() => {}) },
-    ],
+    buttons,
   };
 }
 
@@ -4550,15 +4592,19 @@ export function takeOverRefusedCard({ reason, offSite = false } = {}, actions = 
     noDocument: { note: "The page has nothing to take over yet." },
   }[reason] ?? { note: "zenius couldn't make this page safe for you to use." };
   const retry = !(reason === "reloadFailed" && offSite);
+  const buttons = [
+    ...(retry ? [{ label: "Try again", primary: true, onClick: actions.retry ?? (() => {}) }] : []),
+    { label: "Stop task", primary: !retry, onClick: actions.stop ?? (() => {}) },
+    { label: "Resume agent", onClick: actions.resume ?? (() => {}) },
+  ];
+  // "Stop task ends the task": the card's own buttons, set like them.
+  const named = text => text && namingButtons(labelParts(text, buttons.map(b => b.label)));
   return {
     title: "Can't take over this page",
-    ...why,
+    note: named(why.note),
+    ...(why.more ? { more: named(why.more) } : {}),
     tone: "attention",
-    buttons: [
-      ...(retry ? [{ label: "Try again", primary: true, onClick: actions.retry ?? (() => {}) }] : []),
-      { label: "Stop task", primary: !retry, onClick: actions.stop ?? (() => {}) },
-      { label: "Resume agent", onClick: actions.resume ?? (() => {}) },
-    ],
+    buttons,
   };
 }
 

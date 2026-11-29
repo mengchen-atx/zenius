@@ -8,7 +8,7 @@
 // user opens; it never pops up by itself (I1).
 
 import { log } from "chrome://userscripts/content/zenius/modules/util.sys.mjs";
-import { isolate, isOneIsolate } from "chrome://userscripts/content/zenius/ui/text.sys.mjs";
+import { isolate, isOneIsolate, labelParts } from "chrome://userscripts/content/zenius/ui/text.sys.mjs";
 
 const XHTML_NS = "http://www.w3.org/1999/xhtml";
 const STRIP_ID = "zenius-agents-strip";
@@ -1027,7 +1027,9 @@ function syncButtons(doc, box, row) {
 /**
  * The Resume line under the row's Resume or Resume agent, once the user
  * typed a password, card or code where that button clears it. It's part of
- * the row's text, which describes each of its buttons.
+ * the row's text, which describes each of its buttons. The button it names
+ * is set like that button (.zenius-task-label), its other words in spans
+ * of their own, which the line dims.
  */
 function syncClears(doc, el, row) {
   let line = el.querySelector(":scope > .zenius-task-clears");
@@ -1040,7 +1042,21 @@ function syncClears(doc, el, row) {
     line.className = "zenius-task-clears";
     el.append(line);
   }
-  setText(line, row.clears);
+  if (line.textContent === row.clears) {
+    return;
+  }
+  line.replaceChildren(
+    ...labelParts(row.clears, ["Resume agent", "Resume"]).map(part => {
+      const span = doc.createElementNS(XHTML_NS, "span");
+      if (typeof part === "string") {
+        span.textContent = part;
+      } else {
+        span.className = "zenius-task-label";
+        span.textContent = part.label;
+      }
+      return span;
+    })
+  );
 }
 
 function updateRow(doc, el, row) {
