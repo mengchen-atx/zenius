@@ -34,6 +34,32 @@ Ego run 2026-11-20T05:26:50.000Z, zenius run 2026-11-22T01:21:50.243Z (zen 1.24.
 
 Times in ms. A dash means the zenius run didn't include that row.
 
+## The first click in a page, since 0.1.12
+
+Since 0.1.12, a press waits until 750 ms after zenius's pointer came into the
+document, because some pages turn away a press that comes sooner (issue #4).
+The first-click row above loads its page once and clicks it from 20 new
+processes, so only its first sample waits. The other rows that click or fill
+press their page first in their two warm-ups, which aren't timed.
+
+Measured on 0.1.12 (`47672cd`) on 2026-11-29 at 18:42 UTC: a headless dev Zen
+on the Mac, with the load at 4.5–5.2. Times in ms:
+
+| | p50 | p95 | samples |
+|---|---|---|---|
+| first click in a new process (the row above) | 13.3 | 58.5 | 20: the first 799, the others 4.3–19.6 |
+| first click on a freshly loaded page, in a new process | 782 | 798 | 12: 774–804 |
+| a second click right after it, in the same process | 29.2 | 47.5 | 12: 19.0–66.6 |
+
+- The fresh-page rows come from a one-off script, not from the bench. Each
+  sample loads `bench.html?fresh=<i>` in one process, then a new process times
+  two clicks.
+- On the row, zenius's median stays far under Ego's 812 ms. A first click on a
+  fresh page now takes 782 ms, close to Ego's first-click row and under its
+  click(selector) (1008 ms). Ego wasn't timed on fresh pages.
+- The table above keeps round 2's numbers, so that every zenius row cites one
+  build.
+
 ## Reading the comparison
 
 - **Every zenius row comes from one run on round 2's build,** a 0.1.0
