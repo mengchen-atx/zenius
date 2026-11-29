@@ -77,6 +77,12 @@ const DEFAULT_CONFIG = ["Library", "Application Support", "zenius-agent-sidebar"
 // the panel can show them before an agent has started. zenius writes nothing
 // beside config.json.
 const OPTIONS_CACHE = "agent-sidebar-options.json";
+// Its format: {format, agents: {<agent>: <list>}}, each list from a session
+// of that agent's own. Before it, a bare {<agent>: <list>} could hold one
+// agent's list under another's name (a chat that switched agents while its
+// session opened: adopt), so lists in that form are left out, and each
+// agent's next session reports its own.
+const OPTIONS_FORMAT = 2;
 
 /** Session settings the panel header offers: the model and the effort. */
 export const MODEL_OPTION = "model";
@@ -581,6 +587,14 @@ class Conversation {
   sessionId = null;
   conn = null;
   parkedId = null; // a session closed to save memory, to resume on the next question
+  // How many times the chat started over (reset: New chat, another agent).
+  // A session that finishes opening after that belongs to the chat as it
+  // was, on the agent it had then, so adopt closes it: taken, it would put
+  // that agent's models in the picker, and in the options file, under the
+  // new agent's name.
+  resets = 0;
+  opening = null; // the session opening now (ensureSession)
+  openingFor = 0; // the count of resets that opening is for
   configOptions = null; // the session's settings, from the agent
   // A model the user picked that the session hasn't taken yet (pickModel):
   // one picked while the agent answers waits for the turn's end.
@@ -2965,6 +2979,7 @@ export const AgentService = {
   connecting: new Map(), // harness -> Promise<AcpConnection>
   options: new Map(), // harness -> the latest session's configOptions
   optionsReady: null, // reading OPTIONS_CACHE at startup
+  learning: new Map(), // harness -> the session that reads its models for the picker (learnOptions)
   savedOptions: "",
   saveTimer: null,
   sweeper: null, // stops idle agents; runs only while an agent runs
@@ -3047,20 +3062,62 @@ export const AgentService = {
   async loadOptions() {
     try {
       const cached = await IOUtils.readJSON(this.optionsPath());
-      for (const [harness, options] of Object.entries(cached ?? {})) {
+      const lists = cached?.format === OPTIONS_FORMAT ? cached.agents : null;
+      for (const [harness, options] of Object.entries(lists ?? {})) {
         if (Array.isArray(options) && !this.options.has(harness)) {
           this.options.set(harness, options);
         }
       }
     } catch {}
     // Saved again only once it changes.
-    this.savedOptions = JSON.stringify(Object.fromEntries(this.options));
+    this.savedOptions = this.optionsJSON();
+  },
+
+  optionsJSON() {
+    return JSON.stringify({ format: OPTIONS_FORMAT, agents: Object.fromEntries(this.options) });
+  },
+
+  /** An agent's options as a session of its own reported them: the panel's from now on, and the file's. */
+  keepOptions(harness, options) {
+    this.options.set(harness, options);
+    if (!this.saveTimer) {
+      this.saveTimer = setTimeout(() => this.saveOptions(), 2000);
+    }
+  },
+
+  /**
+   * An agent's models for the picker when no session of it has reported them
+   * in this profile, where its family's tab would offer only the agent's
+   * name: a session opens only to read them, and closes. The panels redraw
+   * when they come. Once per agent while Zen runs, so a tab opened again
+   * doesn't start an agent that failed again; a chat on it still says why.
+   */
+  learnOptions(harness) {
+    if (this.options.has(harness) || this.learning.has(harness) || !this.config?.agents?.[harness] || harness === SELF_CHECK_HARNESS) {
+      return;
+    }
+    const learn = (async () => {
+      const conn = await this.connection(harness, "chat");
+      const result = await conn.request("session/new", await this.sessionParams(conn, null), 60000);
+      if (result?.sessionId && !conn.exited) {
+        conn.request("session/close", { sessionId: result.sessionId }, 10000).catch(() => {});
+      }
+      if (!result?.configOptions?.length || this.options.has(harness)) {
+        return;
+      }
+      this.keepOptions(harness, result.configOptions);
+      for (const conv of this.conversations.values()) {
+        conv.emit({ type: "options" });
+      }
+    })();
+    learn.catch(e => debug(`could not read ${harness}'s models:`, e.message));
+    this.learning.set(harness, learn);
   },
 
   saveOptions() {
     clearTimeout(this.saveTimer);
     this.saveTimer = null;
-    const json = JSON.stringify(Object.fromEntries(this.options));
+    const json = this.optionsJSON();
     if (json === this.savedOptions) {
       return;
     }
@@ -5247,15 +5304,31 @@ export const AgentService = {
   },
 
   async ensureSession(conv) {
+    const resets = conv.resets;
     const conn = await this.connection(conv.harness, conv.kind, conv);
     conn.lastUsed = conv.lastUsed = Date.now();
+    // Started over while the agent started (reset: New chat, another agent):
+    // the chat's next call opens its session, on the agent it has then.
+    // Removed meanwhile (forget resets it too), its own process stops here
+    // (tooLate), since no openSession comes to stop it.
+    if (conv.resets !== resets) {
+      this.tooLate(conv, conn, null, resets);
+      return conn;
+    }
     if (conv.sessionId && conv.conn === conn) {
       return conn;
     }
-    if (!conv.opening) {
-      conv.opening = this.openSession(conv, conn).finally(() => {
-        conv.opening = null;
+    // A session opening from before the chat started over ends without
+    // being taken (tooLate), so this one doesn't wait for it, which could
+    // take that agent's whole minute.
+    if (!conv.opening || conv.openingFor !== resets) {
+      const opening = this.openSession(conv, conn).finally(() => {
+        if (conv.opening === opening) {
+          conv.opening = null;
+        }
       });
+      conv.opening = opening;
+      conv.openingFor = resets;
     }
     await conv.opening;
     return conn;
@@ -5303,13 +5376,23 @@ export const AgentService = {
 
   /** Resume the conversation's closed session, or start a new one. */
   async openSession(conv, conn) {
+    // Nothing of a session too late for its chat may change the chat, whose
+    // next session may be open already (tooLate).
+    const resets = conv.resets;
     const params = await this.sessionParams(conn, conv);
+    if (this.tooLate(conv, conn, null, resets)) {
+      return;
+    }
     let sessionId = null;
     let result = null;
-    if (conv.parkedId) {
-      result = await this.restoreSession(conn, conv.parkedId, params);
+    const parked = conv.parkedId;
+    if (parked) {
+      result = await this.restoreSession(conn, parked, params);
+      if (this.tooLate(conv, conn, result ? parked : null, resets)) {
+        return;
+      }
       if (result) {
-        sessionId = conv.parkedId;
+        sessionId = parked;
         // Instructions sent in a message are in the transcript; a system
         // prompt may not come back with the session, so send them again.
         if (conv.instructedBy !== "prompt") {
@@ -5341,6 +5424,9 @@ export const AgentService = {
         delete params.systemPrompt;
         result = await conn.request("session/new", params, 60000);
       }
+      if (this.tooLate(conv, conn, result?.sessionId, resets)) {
+        return;
+      }
       sessionId = result.sessionId;
       conv.instructed = !!params.systemPrompt;
       conv.instructedBy = params.systemPrompt ? "system" : null;
@@ -5348,24 +5434,14 @@ export const AgentService = {
       this.dropFetches(conv);
       conv.lineage.clear();
     }
-    await this.adopt(conv, conn, sessionId, result);
+    await this.adopt(conv, conn, sessionId, result, resets);
   },
 
   /** Make a session the conversation's own. `result` is what the agent
-   * answered to the request that opened it. */
-  async adopt(conv, conn, sessionId, result) {
-    // Removed or closed (forget) while its process started or its session
-    // opened, as after its first question or the user's typing (prewarm):
-    // reset() found nothing to end, so nothing of it may start now. Its own
-    // process stops, with the session in it; a shared one closes the session.
-    // Not counted by limitOpenSessions either.
-    if (!this.conversations.has(conv.id)) {
-      const own = ownProcess(conv, conn);
-      if (own) {
-        this.stop(own);
-      } else if (!conn.exited) {
-        conn.request("session/close", { sessionId }, 10000).catch(() => {});
-      }
+   * answered to the request that opened it, and `resets` the conversation's
+   * count of them when it asked (Conversation.resets). */
+  async adopt(conv, conn, sessionId, result, resets) {
+    if (this.tooLate(conv, conn, sessionId, resets)) {
       return;
     }
     conv.sessionId = sessionId;
@@ -5377,6 +5453,36 @@ export const AgentService = {
     await this.applyPreferredOptions(conv);
     conv.emit({ type: "session" });
     this.limitOpenSessions(conv);
+  },
+
+  /**
+   * Whether a session that opened, or is opening (sessionId null), is too
+   * late for its chat, which then doesn't take it; `resets` is the chat's
+   * count when it asked (Conversation.resets). Not counted by
+   * limitOpenSessions either.
+   *
+   * - Removed or closed (forget) meanwhile, as after its first question or
+   *   the user's typing (prewarm): reset() found nothing to end, so nothing
+   *   of it may start now. Its own process stops, with the session in it; a
+   *   shared one closes the session.
+   * - Started over (reset: New chat, another agent): the session is the
+   *   chat's as it was, on the agent it had then, whose models would show
+   *   under the new agent's name. It closes, and its process stays for the
+   *   chat's next session, which opens on the agent it has now
+   *   (ensureSession).
+   */
+  tooLate(conv, conn, sessionId, resets) {
+    const removed = !this.conversations.has(conv.id);
+    if (!removed && resets === conv.resets) {
+      return false;
+    }
+    const own = removed ? ownProcess(conv, conn) : null;
+    if (own) {
+      this.stop(own);
+    } else if (sessionId && !conn.exited) {
+      conn.request("session/close", { sessionId }, 10000).catch(() => {});
+    }
+    return true;
   },
 
   /**
@@ -5408,6 +5514,7 @@ export const AgentService = {
    * when the agent cannot fork, the question goes to a new session.
    */
   async rewind(conv, point) {
+    const resets = conv.resets;
     await conv.opening?.catch(() => {}); // a session starting while the user typed
     const source = conv.sessionId ?? conv.parkedId;
     let conn = null;
@@ -5438,14 +5545,21 @@ export const AgentService = {
       }
     } finally {
       // The edited question must not reach the agent in its old session.
-      this.drop(conv);
+      // After a start-over (reset) during the fork, the chat's session is
+      // its new one, which stays.
+      if (conv.resets === resets) {
+        this.drop(conv);
+      }
     }
     if (result?.sessionId) {
+      if (this.tooLate(conv, conn, result.sessionId, resets)) {
+        return;
+      }
       await this.carryFetches(conv, source, result.sessionId);
       conv.sentPages = new Map(point.sentPages);
       conv.instructed = result.systemPrompt || (point.instructed && point.instructedBy === "prompt");
       conv.instructedBy = result.systemPrompt ? "system" : conv.instructed ? "prompt" : null;
-      await this.adopt(conv, conn, result.sessionId, result);
+      await this.adopt(conv, conn, result.sessionId, result, resets);
       return;
     }
     // ensureSession opens a new session, which starts with nothing from before.
@@ -5824,11 +5938,10 @@ export const AgentService = {
 
   remember(conv) {
     // Never the self-check's agent's: the options file is the user's picks'.
-    if (conv.configOptions && !conv.scope) {
-      this.options.set(conv.harness, conv.configOptions);
-      if (!this.saveTimer) {
-        this.saveTimer = setTimeout(() => this.saveOptions(), 2000);
-      }
+    // Only under the agent whose session reported them: the file keeps each
+    // agent's under its name.
+    if (conv.configOptions && !conv.scope && conv.conn?.harness === conv.harness) {
+      this.keepOptions(conv.harness, conv.configOptions);
     }
   },
 
@@ -5971,6 +6084,12 @@ export const AgentService = {
           if (current !== model) {
             await this.setSessionOption(conv, MODEL_OPTION, model);
           }
+          // The chat let go of the session meanwhile (New chat, another
+          // agent), so setSessionOption dropped its answer: this model's
+          // effort was for that session, and conv.conn may be gone.
+          if (conv.sessionId !== session) {
+            return;
+          }
           const after = this.effortOption(conv.harness, conv);
           const wanted = after && this.effortFor(conv.harness, after.id, model);
           if (wanted && wanted !== after.currentValue && optionValues(after).includes(wanted)) {
@@ -5996,11 +6115,13 @@ export const AgentService = {
   },
 
   async setSessionOption(conv, optionId, value) {
-    const result = await conv.conn.request(
-      "session/set_config_option",
-      { sessionId: conv.sessionId, configId: optionId, value },
-      30000
-    );
+    const { sessionId } = conv;
+    const result = await conv.conn.request("session/set_config_option", { sessionId, configId: optionId, value }, 30000);
+    // The chat let go of that session meanwhile (New chat, another agent):
+    // the options are that session's, maybe another agent's.
+    if (conv.sessionId !== sessionId) {
+      return;
+    }
     if (result?.configOptions?.length) {
       conv.configOptions = result.configOptions;
     } else {
@@ -6664,6 +6785,8 @@ export const AgentService = {
       this.liveChats.set(conv.uid, conv);
     }
     const own = ownProcess(conv);
+    // A session still opening is the chat's as it was (adopt).
+    conv.resets++;
     this.cancel(conv);
     this.drop(conv);
     // A Work chat's own process stops now, as park() stops it, rather than
@@ -6873,7 +6996,9 @@ export const AgentService = {
       return;
     }
     if (update.sessionUpdate === "config_option_update") {
-      if (update.configOptions?.length) {
+      // bySession goes by the id alone, and each agent makes its own ids:
+      // only the chat's own agent speaks for its session.
+      if (update.configOptions?.length && conv.conn === conn) {
         conv.configOptions = update.configOptions;
         this.remember(conv);
         conv.emit({ type: "options" });

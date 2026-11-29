@@ -1469,6 +1469,12 @@ function renderPicker() {
       el.removeAttribute("aria-describedby");
     }
   }
+  // Another family whose agent hasn't reported its models here yet would
+  // offer only its name: the agent is asked for them, and the picker redraws
+  // when they come. Not the chat's own, whose session reports them.
+  if (picking.family !== conv.harness && !settingsOf(picking.family).model) {
+    AgentService.learnOptions(picking.family);
+  }
   const words = els.pickSearch.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const rows = rowsOf(picking.family).filter(r => words.every(w => r.name.toLowerCase().includes(w)));
   // Models without a version first, then a rule.

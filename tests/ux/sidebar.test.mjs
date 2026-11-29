@@ -7159,6 +7159,372 @@ test("the model picker while the agent answers: it stays usable, and a pick ther
   }
 });
 
+// A chat switched to another agent while the agent it leaves still starts,
+// opens its session or changes its model (the user's report, 2026-11-29: the
+// GPT tab listed no models, and the options file held Claude Code's list
+// under Codex's name). Each case has agents of its own, <name>claude and
+// <name>gpt: a slow flag applies only to a process started with it, and the
+// other tests' agents may be running.
+function switchConfig(name, { claude = [], gpt = [], gptAgent = {} } = {}) {
+  const base = JSON.parse(readFileSync(config, "utf8")).agents.mockclaude;
+  const log = id => join(dir, "logs", `switch-${name}-${id}.log`);
+  const agent = (id, label, models, flags) => ({ ...base, name: label, args: [...base.args.slice(0, 2), log(id), ...flags], env: { ...base.env, MOCK_MODELS: JSON.stringify(models) } });
+  const ids = { claude: `${name}claude`, gpt: `${name}gpt` };
+  const agents = { [ids.claude]: agent("claude", "Mock Claude", CLAUDE_MODELS, ["--claude", ...claude]), [ids.gpt]: { ...agent("gpt", "Mock GPT", GPT_MODELS, gpt), ...gptAgent } };
+  const path = join(dir, `config-switch-${name}.json`);
+  writeFileSync(path, JSON.stringify({ default: ids.claude, agents }, null, 2));
+  return { path, log, ...ids };
+}
+/**
+ * Chrome JS: a tab's chat on arg.claude, switched to arg.gpt once arg.ready
+ * holds ("starting": the agent's process starts; "opening": its session
+ * opens; "open": its session is open and takes the saved model; "picking":
+ * the user picked another model in the open session), and what the chat has
+ * once the slow agent answered, 3 s on; then a question. arg.cache is the
+ * GPT agent's list from an earlier run, and arg.clear prefs the run writes.
+ */
+const SWITCH = `
+  ${PICKER}
+  const values = options => options?.find(o => o.id === "model")?.options.map(o => o.value) ?? null;
+  for (const [name, value] of Object.entries(arg.prefs)) Services.prefs.setStringPref(name, value);
+  try {
+    await useConfig(arg.path);
+    if (arg.cache) AS.options.set(arg.gpt, arg.cache);
+    const tab = win.gBrowser.addTab(arg.url, { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });
+    tabs.push(tab);
+    win.gBrowser.selectedTab = tab;
+    await S.until(() => tab.linkedBrowser.currentURI.spec === arg.url && !tab.hasAttribute("busy"));
+    const conv = g.conversationFor(tab);
+    AS.setHarness(conv, arg.claude, { pick: false });
+    AS.prewarm(conv);
+    const ready = { starting: () => AS.connecting.has(arg.claude), opening: () => !!conv.opening, open: () => !!conv.sessionId, picking: () => conv.sessionId && !conv.opening }[arg.ready];
+    await S.until(ready);
+    if (arg.ready === "picking") AS.pickModel(conv, "claude-sonnet-5-5");
+    // The slow request is out.
+    await S.sleep(300);
+    AS.setHarness(conv, arg.gpt, { pick: false });
+    await S.sleep(4000);
+    // Settled, or else a wrong state, which the assertions show.
+    for (let i = 0; i < 50 && !(conv.sessionId && !conv.opening); i++) await S.sleep(100);
+    const res = {
+      agent: conv.conn?.harness ?? null,
+      session: values(conv.configOptions),
+      kept: { claude: values(AS.options.get(arg.claude)), gpt: values(AS.options.get(arg.gpt)) },
+      label: label(),
+      said: conv.messages.filter(m => m.role === "note" || m.role === "error").map(m => m.text),
+    };
+    await openPicker();
+    res.rows = rows().map(r => r.name);
+    key("Escape");
+    await ask(conv, "PICK switch " + arg.run);
+    res.answer = conv.messages.findLast(m => m.role === "assistant")?.text.split(" | ").at(-1) ?? null;
+    return res;
+  } finally {
+    for (const name of [...Object.keys(arg.prefs), ...(arg.clear ?? [])]) Services.prefs.clearUserPref(name);
+    done();
+  }
+`;
+
+test("a chat switched to another agent while the one it leaves starts, opens its session or changes its model gets the new agent's session and models only: a late session closes, a late model change is dropped, the new agent's session doesn't wait for either, and each agent's models in the picker and the options file stay its own", async () => {
+  await useMock();
+  const cases = {
+    starting: switchConfig("starting", { claude: ["--slow-start", "3"] }),
+    opening: switchConfig("opening", { claude: ["--slow-session", "3"] }),
+    open: switchConfig("open", { claude: ["--slow-config", "3"] }),
+    // The GPT agent's session opens after the late answer, and its saved
+    // effort differs from its list's: the pick's effort step must not run.
+    picking: switchConfig("picking", { claude: ["--slow-config", "3"], gpt: ["--slow-start", "5"] }),
+  };
+  const GPT = GPT_MODELS.map(m => m[0]);
+  const CLAUDE = CLAUDE_MODELS.map(m => m[0]);
+  const gptList = [
+    { id: "model", name: "Model", type: "select", currentValue: "gpt-6-2", options: GPT_MODELS.map(([value, name]) => ({ value, name })) },
+    { id: "reasoning_effort", name: "Effort", type: "select", currentValue: "low", options: ["low", "medium", "high", "xhigh"].map(value => ({ value, name: value })) },
+  ];
+  try {
+    const out = {};
+    for (const [ready, c] of Object.entries(cases)) {
+      const more = {
+        open: { prefs: { [`uc.agent-sidebar.${c.claude}.model`]: "claude-sonnet-5-5" } },
+        picking: { prefs: { [`uc.agent-sidebar.${c.gpt}.reasoning_effort`]: "high" }, cache: gptList, clear: [`uc.agent-sidebar.${c.claude}.model`, `uc.agent-sidebar.${c.claude}.efforts`] },
+      }[ready] ?? {};
+      out[ready] = await chrome(SWITCH, { path: c.path, claude: c.claude, gpt: c.gpt, ready, prefs: {}, ...more, url: `${www()}/zen-ux/links.html?switch-${ready}`, run });
+    }
+    const what = { starting: "process started", opening: "session opened", open: "open session changed its model", picking: "open session took the user's pick" };
+    for (const [ready, res] of Object.entries(out)) {
+      const effort = ready === "picking" ? "high" : "low";
+      assert.deepEqual(
+        res,
+        {
+          agent: cases[ready].gpt,
+          session: GPT,
+          kept: { claude: ["open", "picking"].includes(ready) ? CLAUDE : null, gpt: GPT },
+          label: `GPT-6.2 · ${effort}`,
+          said: [],
+          rows: ["GPT-6.2", "GPT-6.2 Sol"],
+          answer: `model=gpt-6-2 effort=${effort}`,
+        },
+        `switched while the Claude agent's ${what[ready]}`
+      );
+    }
+    const calls = (log, names) => received(log).filter(m => names.includes(m.method)).map(m => (m.method === "session/set_config_option" ? `${m.params.configId}=${m.params.value}` : m.method));
+    const MINE = ["session/new", "session/set_config_option", "session/close", "session/prompt"];
+    assert.deepEqual(calls(cases.starting.log("claude"), MINE), [], "a process that finished starting late opens no session");
+    assert.deepEqual(calls(cases.opening.log("claude"), MINE), ["session/new", "session/close"], "a session that opened late closes");
+    assert.deepEqual(calls(cases.open.log("claude"), MINE), ["session/new", "model=claude-sonnet-5-5", "session/close"], "the switch closed the open session, whose late answer to the model change didn't count");
+    assert.deepEqual(calls(cases.picking.log("claude"), MINE), ["session/new", "model=claude-sonnet-5-5", "session/close"], "nor did the pick's, and its effort step never ran");
+    for (const [ready, c] of Object.entries(cases)) {
+      // The GPT agent's own saved effort, at its session's start. Then it closed with its tab (done()).
+      const own = ready === "picking" ? ["reasoning_effort=high"] : [];
+      assert.deepEqual(calls(c.log("gpt"), MINE), ["session/new", ...own, "session/prompt", "session/close"], "the GPT agent's own session took the question");
+    }
+  } finally {
+    await useMock();
+  }
+});
+
+test("a chat's settings change only by its own agent's process: a config_option_update for its session from another process is dropped, and its own agent's is kept", async () => {
+  await useMock();
+  const c = switchConfig("update");
+  try {
+    const out = await chrome(
+      `${PICKER}
+      const values = options => options?.find(o => o.id === "model")?.options.map(o => o.value) ?? null;
+      try {
+        await useConfig(arg.path);
+        const conv = await chat(arg.gpt, arg.url, "PICK update " + arg.run);
+        const list = models => [{ id: "model", name: "Model", type: "select", currentValue: models[0], options: models.map(value => ({ value, name: value })) }];
+        const update = (models, conn) =>
+          AS.onNotification({ method: "session/update", params: { sessionId: conv.sessionId, update: { sessionUpdate: "config_option_update", configOptions: list(models) } } }, conn);
+        // Another agent's process, as one whose session ids could meet this one's.
+        update(["claude-opus-5-5"], AS.conns.get(arg.claude) ?? { harness: arg.claude });
+        const res = { other: { session: values(conv.configOptions), kept: values(AS.options.get(arg.gpt)) } };
+        update(["gpt-6-2"], conv.conn);
+        res.own = { session: values(conv.configOptions), kept: values(AS.options.get(arg.gpt)) };
+        return res;
+      } finally {
+        done();
+      }
+    `,
+      { path: c.path, claude: c.claude, gpt: c.gpt, url: `${www()}/zen-ux/links.html?update`, run }
+    );
+    const GPT = GPT_MODELS.map(m => m[0]);
+    assert.deepEqual(out.other, { session: GPT, kept: GPT }, "another process's update is dropped");
+    assert.deepEqual(out.own, { session: ["gpt-6-2"], kept: ["gpt-6-2"] }, "its own agent's is kept");
+  } finally {
+    await useMock();
+  }
+});
+
+test("an edit's going back that ends after the chat started over leaves the new chat's session alone: the fork closes, and the edited question doesn't go out", async () => {
+  await useMock();
+  const c = switchConfig("rewind", { gpt: ["--slow-fork", "3"] });
+  try {
+    const out = await chrome(
+      `${PICKER}
+      try {
+        await useConfig(arg.path);
+        const conv = await chat(arg.gpt, arg.url, "first REWIND " + arg.run);
+        await ask(conv, "second REWIND " + arg.run);
+        const old = conv.sessionId;
+        // The user edits the second question: the session forks at the first answer, slowly.
+        const edit = g.submit(conv, { question: "edited REWIND " + arg.run, selection: "", attachments: [], replace: conv.messages.filter(m => m.role === "user").at(-1) });
+        edit.catch(() => {});
+        await S.until(() => conv.status === "Going back…");
+        await S.sleep(500);
+        // New chat meanwhile, whose session opens before the fork answers.
+        AS.reset(conv);
+        AS.prewarm(conv);
+        await S.until(() => conv.sessionId && conv.sessionId !== old && !conv.opening);
+        const fresh = conv.sessionId;
+        await S.sleep(3500);
+        await S.until(() => !conv.busy);
+        return { old, fresh, now: conv.sessionId };
+      } finally {
+        done();
+      }
+    `,
+      { path: c.path, gpt: c.gpt, url: `${www()}/zen-ux/links.html?rewind`, run }
+    );
+    assert.equal(out.now, out.fresh, "the new chat keeps its session");
+    const log = received(c.log("gpt"));
+    const closed = log.filter(m => m.method === "session/close").map(m => m.params.sessionId);
+    const forked = log.filter(m => m.method === "session/fork");
+    assert.equal(forked.length, 1, "the edit forked");
+    assert.ok(closed.includes(out.old), "the old session closed with New chat");
+    assert.ok(closed.some(id => id !== out.old && id !== out.fresh), "the late fork closed");
+    // The tab's own close comes last (done()).
+    assert.deepEqual(closed.filter(id => id === out.fresh), [out.fresh], "the new chat's session closed only with its tab");
+    assert.equal(closed.at(-1), out.fresh);
+    assert.deepEqual(log.filter(m => m.method === "session/prompt").map(lastLine).filter(line => line.startsWith("edited")), [], "the edited question didn't go out");
+  } finally {
+    await useMock();
+  }
+});
+
+test("the options file keeps each agent's models in its own entry, under the file's format; a file from before it, where a chat that switched agents could have saved one agent's models under another's name, is left out whole, as is a format this release doesn't know, and each agent's next session reports its own", async () => {
+  const out = await chrome(`
+    const AS = win.ucAgentSidebar.AgentService;
+    const path = AS.optionsPath();
+    const kept = new Map(AS.options);
+    clearTimeout(AS.saveTimer);
+    AS.saveTimer = null;
+    const list = models => [{ id: "model", name: "Model", type: "select", currentValue: models[0], options: models.map(value => ({ value, name: value })) }];
+    const load = async json => {
+      await IOUtils.writeUTF8(path, JSON.stringify(json));
+      AS.options.clear();
+      await AS.loadOptions();
+      return Object.fromEntries([...AS.options].map(([harness, options]) => [harness, options[0].options.map(o => o.value)]));
+    };
+    try {
+      const res = {};
+      // As the user's file of 2026-11-29: Claude Code's list under Codex's name too.
+      res.before = await load({ claude: list(["opus", "sonnet"]), codex: list(["opus", "sonnet"]) });
+      res.now = await load({ format: 2, agents: { claude: list(["opus", "sonnet"]), codex: list(["gpt-5.5"]) } });
+      res.later = await load({ format: 3, agents: { claude: list(["opus"]) } });
+      AS.options.set("codex", list(["gpt-5.5"]));
+      AS.saveOptions();
+      let saved = null;
+      for (let i = 0; i < 50 && !saved?.agents?.codex; i++) {
+        await S.sleep(100);
+        saved = await IOUtils.readJSON(path).catch(() => null);
+      }
+      res.saved = saved && { format: saved.format, agents: Object.keys(saved.agents ?? {}), top: Object.keys(saved) };
+      return res;
+    } finally {
+      clearTimeout(AS.saveTimer);
+      AS.saveTimer = null;
+      AS.options.clear();
+      for (const [harness, options] of kept) AS.options.set(harness, options);
+      // Written again as it was in memory.
+      AS.savedOptions = "";
+      AS.saveOptions();
+    }
+  `);
+  assert.deepEqual(out.before, {}, "a file from before the format is left out whole");
+  assert.deepEqual(out.now, { claude: ["opus", "sonnet"], codex: ["gpt-5.5"] }, "each agent's own list");
+  assert.deepEqual(out.later, {}, "a format this release doesn't know is left out too");
+  assert.deepEqual(out.saved, { format: 2, agents: ["codex"], top: ["format", "agents"] }, "saving writes the format");
+});
+
+test("the user's own model and effort for an agent come back after a file from before the format is left out: they're prefs, not the file's, and the agent's next session takes them", async () => {
+  await useMock();
+  const c = switchConfig("picks");
+  const prefs = { [`uc.agent-sidebar.${c.claude}.model`]: "claude-sonnet-5-5", [`uc.agent-sidebar.${c.claude}.efforts`]: JSON.stringify({ "claude-sonnet-5-5": "low" }) };
+  try {
+    const out = await chrome(
+      `${PICKER}
+      for (const [name, value] of Object.entries(arg.prefs)) Services.prefs.setStringPref(name, value);
+      const kept = new Map(AS.options);
+      clearTimeout(AS.saveTimer);
+      AS.saveTimer = null;
+      // As the user's file of 2026-11-29: the Claude agent's list at another
+      // model and effort xhigh, and the same list under the GPT agent's name.
+      const list = [
+        { id: "model", name: "Model", type: "select", currentValue: "claude-opus-5-5", options: arg.models.map(([value, name]) => ({ value, name })) },
+        { id: "effort", name: "Effort", type: "select", currentValue: "xhigh", options: ["low", "medium", "high", "xhigh"].map(value => ({ value, name: value })) },
+      ];
+      try {
+        await IOUtils.writeUTF8(AS.optionsPath(), JSON.stringify({ [arg.claude]: list, [arg.gpt]: list }));
+        AS.options.clear();
+        await AS.loadOptions();
+        const res = { left: [...AS.options.keys()] };
+        await useConfig(arg.path);
+        const conv = await chat(arg.claude, arg.url, "PICK picks " + arg.run);
+        res.label = label();
+        res.answer = conv.messages.findLast(m => m.role === "assistant")?.text.split(" | ").at(-1) ?? null;
+        return res;
+      } finally {
+        for (const name of Object.keys(arg.prefs)) Services.prefs.clearUserPref(name);
+        clearTimeout(AS.saveTimer);
+        AS.saveTimer = null;
+        AS.options.clear();
+        for (const [harness, options] of kept) AS.options.set(harness, options);
+        AS.savedOptions = "";
+        AS.saveOptions();
+        done();
+      }
+    `,
+      { path: c.path, claude: c.claude, gpt: c.gpt, prefs, models: CLAUDE_MODELS, url: `${www()}/zen-ux/links.html?picks`, run }
+    );
+    assert.deepEqual(out.left, [], "the file's lists are left out");
+    assert.equal(out.label, "Sonnet 5.5 · low", "the user's model, at its effort");
+    assert.equal(out.answer, "model=claude-sonnet-5-5 effort=low", "the session took them");
+  } finally {
+    await useMock();
+  }
+});
+
+test("the picker asks an agent that hasn't reported its models in this profile for them: its family's tab offers the agent's name until they come, from a session of its own opened only for that and closed, with no question; the chat keeps its agent; one that can't start is asked once while Zen runs", async () => {
+  await useMock();
+  const c = switchConfig("learn");
+  const broken = switchConfig("learnbroken", { gptAgent: { command: join(dir, "no-such-agent") } });
+  try {
+    const out = await chrome(
+      `${PICKER}
+      const values = options => options?.find(o => o.id === "model")?.options.map(o => o.value) ?? null;
+      const gptTab = () => $("pick-fam").querySelector('[data-harness="' + current.gpt + '"]');
+      let current = arg.c;
+      const look = async () => {
+        await openPicker();
+        gptTab().click();
+        await S.until(() => gptTab().getAttribute("aria-selected") === "true");
+        return rows().map(r => r.name);
+      };
+      const started = [];
+      const connection = AS.connection;
+      AS.connection = function (harness, ...rest) {
+        started.push(harness);
+        return connection.call(this, harness, ...rest);
+      };
+      try {
+        await useConfig(arg.c.path);
+        const conv = await chat(arg.c.claude, arg.url + "?learn", "PICK learn " + arg.run);
+        await S.until(() => label() === "Opus 5.5 · xhigh");
+        const res = { before: values(AS.options.get(arg.c.gpt)) };
+        res.first = await look();
+        await S.until(() => rows()[0]?.name.startsWith("GPT"), 15000);
+        res.rows = rows().map(r => r.name);
+        key("Escape");
+        res.again = await look();
+        key("Escape");
+        res.chat = { agent: conv.harness, label: label() };
+        res.kept = values(AS.options.get(arg.c.gpt));
+        // An agent that can't start: its name stays, and a second look doesn't start it again.
+        current = arg.broken;
+        await useConfig(arg.broken.path);
+        await chat(arg.broken.claude, arg.url + "?broken", "PICK broken " + arg.run);
+        res.broken = await look();
+        key("Escape");
+        await S.until(() => AS.learning.has(arg.broken.gpt));
+        await AS.learning.get(arg.broken.gpt).catch(() => {});
+        res.brokenAgain = await look();
+        key("Escape");
+        res.tries = started.filter(h => h === arg.broken.gpt).length;
+        return res;
+      } finally {
+        AS.connection = connection;
+        done();
+      }
+    `,
+      { c, broken, url: `${www()}/zen-ux/links.html`, run }
+    );
+    assert.equal(out.before, null, "no list of the GPT agent's yet");
+    assert.deepEqual(out.first, ["Mock GPT"], "the agent's name until its models come");
+    assert.deepEqual(out.rows, ["GPT-6.2", "GPT-6.2 Sol"], "then its newest models");
+    assert.deepEqual(out.again, ["GPT-6.2", "GPT-6.2 Sol"], "kept from then on");
+    assert.deepEqual(out.kept, GPT_MODELS.map(m => m[0]), "in the options too");
+    assert.deepEqual(out.chat, { agent: c.claude, label: "Opus 5.5 · xhigh" }, "the chat stays on its agent");
+    const gpt = received(c.log("gpt"));
+    assert.deepEqual(gpt.filter(m => m.method.startsWith("session/")).map(m => m.method), ["session/new", "session/close"], "one session, opened for the models and closed, with no question");
+    assert.deepEqual(out.broken, ["Mock GPT"], "an agent that can't start keeps its name");
+    assert.deepEqual(out.brokenAgain, ["Mock GPT"]);
+    assert.equal(out.tries, 1, "and is asked once");
+  } finally {
+    await useMock();
+  }
+});
+
 test("only Firefox's PDF viewer reads as a PDF: a page that defines PDFViewerApplication goes as its visible text, and a real PDF still goes as its text", async () => {
   await useMock();
   const ask = async (path, question) => {

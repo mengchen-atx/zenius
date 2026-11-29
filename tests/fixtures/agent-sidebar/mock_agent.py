@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """A tiny ACP agent for the tests.
 
-    mock_agent.py LOG [--claude] [--uuid] [--slow-start SECONDS] [--no-steer]
+    mock_agent.py LOG [--claude] [--uuid] [--slow-start SECONDS] [--slow-session SECONDS]
+                  [--slow-config SECONDS] [--slow-fork SECONDS] [--no-steer]
 
 It writes every message it receives to LOG (one JSON object per line). By
 default it looks like codex-acp: settings `model` and `reasoning_effort`, a
@@ -11,7 +12,11 @@ like claude-agent-acp, minus resuming and forking: settings `model` and
 `effort`, and a system prompt it can only replace. --uuid gives sessions
 claude-agent-acp's ids (random UUIDs), which Chat's lists of URLs it may
 fetch go by, and with --claude it forks too, as claude-agent-acp does.
---slow-start delays the answer to `initialize`. MOCK_MODELS in its
+--slow-start delays the answer to `initialize`, --slow-session the one to
+`session/new` and --slow-config the one to `session/set_config_option`, as
+a busy agent's, while it reads nothing else. --slow-fork answers
+`session/fork` that much later while it reads the rest, as an agent copying
+a long transcript does. MOCK_MODELS in its
 environment replaces its models, as [[value, name, description?], ...].
 It refuses a model it doesn't list, as both adapters do (the sidebar).
 
@@ -183,7 +188,16 @@ LOG = sys.argv[1]
 CLAUDE = "--claude" in sys.argv
 UUID = "--uuid" in sys.argv
 STEER = "--no-steer" not in sys.argv
-SLOW_START = float(sys.argv[sys.argv.index("--slow-start") + 1]) if "--slow-start" in sys.argv else 0
+
+
+def seconds(flag):
+    return float(sys.argv[sys.argv.index(flag) + 1]) if flag in sys.argv else 0
+
+
+SLOW_START = seconds("--slow-start")
+SLOW_SESSION = seconds("--slow-session")
+SLOW_CONFIG = seconds("--slow-config")
+SLOW_FORK = seconds("--slow-fork")
 EFFORT = "effort" if CLAUDE else "reasoning_effort"
 MODELS = [("opus", "Opus"), ("sonnet", "Sonnet")] if CLAUDE else [("mock-model", "Mock Model"), ("mock-fast", "Mock Fast")]
 # A test's own list, as [[value, name, description?], ...] (the model picker's
@@ -1078,6 +1092,7 @@ for line in sys.stdin:
                 **({"_meta": {"steering": {"supported": True}}} if STEER else {}),
             }})
         elif method == "session/new":
+            time.sleep(SLOW_SESSION)
             if CLAUDE and "systemPrompt" in message["params"]:
                 send({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32602, "message": "systemPrompt: only override is supported"}})
                 continue
@@ -1090,18 +1105,24 @@ for line in sys.stdin:
                 save_histories()
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"sessionId": session, "configOptions": options(session)}})
         elif method == "session/fork" and (not CLAUDE or UUID):
-            session, error = fork(message["params"])
-            if error:
-                send({"jsonrpc": "2.0", "id": message["id"], "error": error})
+            def answer_fork(message=message):
+                session, error = fork(message["params"])
+                if error:
+                    send({"jsonrpc": "2.0", "id": message["id"], "error": error})
+                else:
+                    zenius_specs[session] = zenius_spec(message["params"])
+                    send({"jsonrpc": "2.0", "id": message["id"], "result": {"sessionId": session, "configOptions": options(session)}})
+            if SLOW_FORK:
+                threading.Timer(SLOW_FORK, answer_fork).start()
             else:
-                zenius_specs[session] = zenius_spec(message["params"])
-                send({"jsonrpc": "2.0", "id": message["id"], "result": {"sessionId": session, "configOptions": options(session)}})
+                answer_fork()
         elif method == "session/resume" and not CLAUDE:
             session = message["params"]["sessionId"]
             sessions.setdefault(session, {"model": MODELS[0][0], "effort": "low"})
             zenius_specs[session] = zenius_spec(message["params"])
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"configOptions": options(session)}})
         elif method == "session/set_config_option":
+            time.sleep(SLOW_CONFIG)
             params = message["params"]
             if params["configId"] == "model" and params["value"] not in [m[0] for m in MODELS]:
                 # Both adapters refuse a model they don't list (the sidebar).
