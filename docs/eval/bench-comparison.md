@@ -39,8 +39,8 @@ Times in ms. A dash means the zenius run didn't include that row.
 Since 0.1.12, a press waits until 750 ms after zenius's pointer came into the
 document, because some pages turn away a press that comes sooner (issue #4).
 The first-click row above loads its page once and clicks it from 20 new
-processes, so only its first sample waits. The other rows that click or fill
-press their page first in their two warm-ups, which aren't timed.
+processes, so only its first sample waits. The other rows that click press
+their page first in their two warm-ups, which aren't timed.
 
 Measured on 0.1.12 (`47672cd`) on 2026-11-29 at 18:42 UTC: a headless dev Zen
 on the Mac, with the load at 4.5–5.2. Times in ms:
