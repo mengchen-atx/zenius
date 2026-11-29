@@ -18,7 +18,7 @@ const { AgentService, USER_SEND, editLossText, isCredentialAsk, MODEL_OPTION, EF
   new URL("AgentService.sys.mjs", import.meta.url).href
 );
 const { ENDED_TEXT, replyLine, sourceParts } = ChromeUtils.importESModule(new URL("external.sys.mjs", import.meta.url).href);
-const { LINE_COMMANDS } = ChromeUtils.importESModule(new URL("builtin.sys.mjs", import.meta.url).href);
+const { CLI_NAMES } = ChromeUtils.importESModule(new URL("builtin.sys.mjs", import.meta.url).href);
 // What a task's menus offer and say, shared with All tasks' right-click menu.
 const TaskMenu = ChromeUtils.importESModule(new URL("taskmenu.sys.mjs", import.meta.url).href);
 const glue = window.browsingContext.topChromeWindow.ucAgentSidebar;
@@ -1110,6 +1110,18 @@ function renderMessage(message, index) {
       el.replaceChildren(div("title", `The agent wants to: ${message.title}`), row);
       break;
     }
+    case "error": {
+      // The no-agent line, laid out as in the empty chat (fillNoAgent),
+      // while it's still what the sidebar finds; else as it came.
+      const lines = message.text === AgentService.missing ? AgentService.missingLines : null;
+      if (lines) {
+        fillNoAgent(el, lines);
+      } else {
+        el.classList.remove("no-agent-line");
+        el.textContent = message.text;
+      }
+      break;
+    }
     default:
       el.textContent = message.text;
   }
@@ -1344,24 +1356,69 @@ function availability(harness) {
 /**
  * With no agent to offer (no config.json, and no CLI found), the empty chat
  * says what to install in the built-in agents' own line
- * (AgentService.missing), its commands as code, in place of the hints.
- * Never in a self-check window, whose agent is its own.
+ * (AgentService.missingLines, laid out by fillNoAgent), in place of the
+ * hints. Never in a self-check window, whose agent is its own.
  */
 function renderNoAgent() {
-  const line = !scope && !harnesses.length ? AgentService.missing : null;
-  els.noAgent.hidden = !line;
-  els.noAgent.replaceChildren();
-  if (!line) return;
-  // A command only where it stands alone: a CLI's name is also in its
-  // vendor's URL, and could be in a folder's path.
-  const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const alone = new RegExp(`(?<![\\w./-])(?:${LINE_COMMANDS.map(escape).join("|")})(?![\\w./-])`, "g");
+  const lines = !scope && !harnesses.length ? AgentService.missingLines : null;
+  els.noAgent.hidden = !lines;
+  if (lines) {
+    fillNoAgent(els.noAgent, lines);
+  } else {
+    els.noAgent.replaceChildren();
+  }
+}
+
+/**
+ * The no-agent line laid out (builtinAgents' lines), in the empty chat and
+ * in a question's error: its sentences, with the CLIs' names in them as
+ * code, and each install command under its agent's name in a block of code
+ * of its own. A command breaks only at a space: each word is a span of its
+ * own that never breaks (not after -fsSL's hyphen, nor a URL's slashes),
+ * and one too wide for the sidebar scrolls. A pipe shares its span with the
+ * shell it feeds, so a wrap starts the next line with "| sh" rather than
+ * leaving "sh" alone there, as if it were a command of its own.
+ */
+function fillNoAgent(el, lines) {
+  el.classList.add("no-agent-line");
+  el.replaceChildren(
+    ...lines.map(line => {
+      if (!line.command) {
+        const say = div("say");
+        say.append(...withCliCode(line.text));
+        return say;
+      }
+      const code = document.createElement("code");
+      const words = [];
+      for (const word of line.command.split(" ")) {
+        if (words.at(-1) === "|") {
+          words[words.length - 1] = `| ${word}`;
+        } else {
+          words.push(word);
+        }
+      }
+      for (const [i, word] of words.entries()) {
+        code.append(...(i ? [" "] : []), Object.assign(document.createElement("span"), { textContent: word }));
+      }
+      const install = div("install");
+      install.append(div("agent", line.name), code);
+      return install;
+    })
+  );
+}
+
+/** A sentence as nodes, each CLI's name as code where it stands alone, not inside a folder's path. */
+function withCliCode(text) {
+  const escape = word => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const alone = new RegExp(`(?<![\\w./-])(?:${CLI_NAMES.map(escape).join("|")})(?![\\w./-])`, "g");
+  const nodes = [];
   let last = 0;
-  for (const match of line.matchAll(alone)) {
-    els.noAgent.append(line.slice(last, match.index), Object.assign(document.createElement("code"), { textContent: match[0] }));
+  for (const match of text.matchAll(alone)) {
+    nodes.push(text.slice(last, match.index), Object.assign(document.createElement("code"), { textContent: match[0] }));
     last = match.index + match[0].length;
   }
-  els.noAgent.append(line.slice(last));
+  nodes.push(text.slice(last));
+  return nodes;
 }
 
 /**

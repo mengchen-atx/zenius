@@ -507,8 +507,21 @@ test("without a config.json, what's missing is one line: no CLI, no adapters, No
 // docs), the CLI to run once to sign in, and that no restart is needed.
 const NO_CLI =
   "No agent found. Install Claude Code (curl -fsSL https://claude.ai/install.sh | bash) or Codex (curl -fsSL https://chatgpt.com/codex/install.sh | sh) in Terminal, then run claude or codex there to sign in. The sidebar finds it without a restart.";
+// The same as the panel lays it out (fillNoAgent): each install command on
+// a line of its own, under its agent's name.
+const NO_CLI_LINES = [
+  "No agent found. Install one in Terminal:",
+  "Claude Code: curl -fsSL https://claude.ai/install.sh | bash",
+  "Codex: curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+  "Then run claude or codex there to sign in. The sidebar finds it without a restart.",
+];
+// Where each command may break: at a space, a pipe going with its shell.
+const NO_CLI_WORDS = [
+  ["curl", "-fsSL", "https://claude.ai/install.sh", "| bash"],
+  ["curl", "-fsSL", "https://chatgpt.com/codex/install.sh", "| sh"],
+];
 
-test("with no agent, the empty chat says what to install and run to sign in, the commands as code to copy, in place of the hints; a CLI installed while Zen runs is found with no restart, as a question goes out, the picker opens or the box takes the focus; a chat made while none could run goes to the agent installed", async () => {
+test("with no agent, the empty chat says what to install and run to sign in, each command on a line of its own as code to copy, in place of the hints, and a question's error says it the same way; a CLI installed while Zen runs is found with no restart, as a question goes out, the picker opens or the box takes the focus; a chat made while none could run goes to the agent installed", async () => {
   await useMock();
   const later = builtinMachine("later", { clis: [] });
   const focus = builtinMachine("later-focus", { clis: [] });
@@ -532,8 +545,17 @@ test("with no agent, the empty chat says what to install and run to sign in, the
         await S.until(() => tab.linkedBrowser.currentURI.spec === arg.url && !tab.hasAttribute("busy"));
         return g.conversationFor(tab);
       };
+      // A laid-out no-agent line (fillNoAgent): each part's text, an install
+      // as "<agent>: <command>", whether each command's words stayed whole,
+      // one line box each, and the words each command breaks between.
+      const laid = el => ({
+        lines: [...el.children].map(c => (c.classList.contains("install") ? c.querySelector(".agent").textContent + ": " + c.querySelector("code").textContent : c.textContent)),
+        whole: [...el.querySelectorAll(".install code span")].every(s => s.getClientRects().length === 1),
+        words: [...el.querySelectorAll(".install code")].map(c => [...c.children].map(s => s.textContent)),
+      });
+      const width = el => Math.round(el.getBoundingClientRect().width);
       const view = () => ({
-        line: $("no-agent").hidden ? null : $("no-agent").textContent,
+        line: $("no-agent").hidden ? null : { ...laid($("no-agent")), align: doc.defaultView.getComputedStyle($("no-agent")).textAlign },
         code: [...$("no-agent").querySelectorAll("code")].map(c => c.textContent),
         hints: doc.defaultView.getComputedStyle(doc.querySelector("#empty .chat-only")).display !== "none",
         picker: !$("pick").hidden,
@@ -546,6 +568,24 @@ test("with no agent, the empty chat says what to install and run to sign in, the
         let conv = await useMachine(arg.later);
         await shown();
         res.none = view();
+        res.widths = { line: width($("no-agent")) };
+        // A question with no agent: its error says the line, laid out the
+        // same way, from loadConfig as it would start a process, or from
+        // mustRun when an earlier test's process still runs in this suite's
+        // Zen. mustRun's alone too, since only one of them speaks here.
+        await ask(conv, "NONE " + arg.run);
+        // It's drawn on the panel's next render (scheduleRender).
+        const lastError = () => [...doc.querySelectorAll("#messages .msg.error")].at(-1);
+        await S.until(() => lastError()?.textContent.startsWith("No agent found."), 3000).catch(() => {});
+        const failed = lastError();
+        res.failed = { text: conv.messages.findLast(m => m.role === "error")?.text ?? null, laid: failed?.classList.contains("no-agent-line") ? laid(failed) : null };
+        res.widths.error = failed ? width(failed) : null;
+        try {
+          AS.mustRun("claude");
+          res.mustRun = "may run";
+        } catch (e) {
+          res.mustRun = e.message;
+        }
         // Codex alone, installed meanwhile: the question finds it, and the
         // chat, made on Claude Code while none could run, goes to it.
         await install(arg.later, "codex");
@@ -578,9 +618,18 @@ test("with no agent, the empty chat says what to install and run to sign in, the
     );
     assert.deepEqual(
       out.none,
-      { line: NO_CLI, code: ["curl -fsSL https://claude.ai/install.sh | bash", "curl -fsSL https://chatgpt.com/codex/install.sh | sh", "claude", "codex"], hints: false, picker: false, box: "no agent found" },
-      "the line, its commands as code, no hints and no picker, and a box that names no config.json"
+      {
+        line: { lines: NO_CLI_LINES, whole: true, words: NO_CLI_WORDS, align: "start" },
+        code: ["curl -fsSL https://claude.ai/install.sh | bash", "curl -fsSL https://chatgpt.com/codex/install.sh | sh", "claude", "codex"],
+        hints: false,
+        picker: false,
+        box: "no agent found",
+      },
+      "the line, left-aligned, each command on its own line as code whose words stay whole, no hints and no picker, and a box that names no config.json"
     );
+    assert.deepEqual(out.failed, { text: NO_CLI, laid: { lines: NO_CLI_LINES, whole: true, words: NO_CLI_WORDS } }, "the question's error: the one line, laid out as in the empty chat");
+    assert.equal(out.widths.error, out.widths.line, "the empty chat's line is as wide as the messages' column, where the error shows it, so both wrap alike");
+    assert.equal(out.mustRun, NO_CLI, "a question through a process that runs from before gets the same line");
     assert.deepEqual(out.asked, { line: null, code: [], hints: true, picker: true, box: "Ask about this page…", agent: "codex", answer: `Echo: LATER ${run}` }, "Codex answered, with no restart");
     assert.ok(received(later.log("codex")).some(m => m.method === "session/prompt"), "through the built-in Codex");
     assert.equal(out.claudeMissing.reason, "Claude Code isn't installed", "with the built-in agents, a missing one isn't installed, not missing from a config.json");

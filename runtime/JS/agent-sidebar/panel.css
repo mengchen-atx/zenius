@@ -238,12 +238,20 @@ button.icon {
 /* With no agent to offer (renderNoAgent): the line saying what to install,
    in place of the hints, whose questions can't go anywhere yet. The empty
    view lets clicks through; this line takes them, so its commands can be
-   selected and copied. */
+   selected and copied. Left-aligned, as code reads best. */
 #empty #no-agent {
   pointer-events: auto;
   user-select: text;
   color: var(--fg);
   line-height: 1.55;
+  text-align: start;
+}
+
+/* As wide as the messages' column, where a question's error shows the same
+   line: both wrap alike, and Codex's command fits on one line where the
+   error's does. */
+#empty:has(#no-agent:not([hidden])) {
+  inset-inline: 12px;
 }
 
 #empty #no-agent[hidden],
@@ -252,13 +260,46 @@ button.icon {
   display: none;
 }
 
-#no-agent code {
-  padding: 1px 4px;
+/* The no-agent line's parts (fillNoAgent), in the empty chat and in a
+   question's error: each install command in a block of its own under its
+   agent's name. Its words never break (each a nowrap span), so a command
+   breaks only at a space, and one too wide for the sidebar scrolls. */
+.no-agent-line .say {
+  margin: 4px 0;
+}
+
+.no-agent-line .install {
+  margin: 6px 0 8px;
+}
+
+.no-agent-line .agent {
+  font-size: 0.92em;
+  font-weight: 600;
+}
+
+.no-agent-line code {
   border-radius: 4px;
   background: color-mix(in srgb, var(--fg) 8%, transparent);
+  color: var(--fg);
   font-family: ui-monospace, Menlo, monospace;
   font-size: 0.92em;
-  overflow-wrap: anywhere;
+}
+
+.no-agent-line .say code {
+  padding: 1px 4px;
+}
+
+.no-agent-line .install code {
+  display: block;
+  margin-top: 2px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  white-space: normal;
+  overflow-x: auto;
+}
+
+.no-agent-line .install code span {
+  white-space: nowrap;
 }
 
 :root[data-mode="chat"] #empty .work-only,

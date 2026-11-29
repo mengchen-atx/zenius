@@ -944,12 +944,16 @@ token and shows no row.
     (`AgentService.missing`): with neither CLI, each vendor's install
     command (`INSTALL_COMMANDS`, the first its docs give; both put the CLI
     in `~/.local/bin` and need no npm), the CLI to run once in Terminal to
-    sign in, and that the sidebar finds one without a restart. An empty
-    chat shows the line in place of its hints, the commands as code to
-    copy (`#no-agent`, `LINE_COMMANDS`), and a question that can't go out
-    gets it as its error. doctor gives it too. Without a config.json of
-    the user's own, an agent that isn't there isn't installed, and the box
-    and errors say so ("no agent found", "Codex isn't installed",
+    sign in, and that the sidebar finds one without a restart. An empty chat
+    shows it in place of its hints, laid out left-aligned (`#no-agent`,
+    builtinAgents' `lines`, `fillNoAgent`): each install command in a block
+    of code of its own under its agent's name, whose words never break, so
+    it wraps only at a space and scrolls when too wide, and the CLIs' names
+    as code. A question that can't go out gets it as its error, laid out the
+    same way, also through a process started before the agents went
+    (`mustRun`). doctor gives the one line. Without a config.json of the
+    user's own, an agent that isn't there isn't installed, and the box and
+    errors say so ("no agent found", "Codex isn't installed",
     `harnessAvailable`), never naming a config.json.
   - The sidebar looks for the CLIs again (`refreshAgents`) as a panel
     opens, its box takes the focus or its picker opens, and before a chat

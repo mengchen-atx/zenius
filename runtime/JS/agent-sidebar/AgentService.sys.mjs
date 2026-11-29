@@ -2976,6 +2976,7 @@ export const AgentService = {
   config: null,
   builtin: null, // builtinAgents()'s result while there's no config.json
   missing: null, // its line saying what's missing, while none of them can run
+  missingLines: null, // the same as the panel lays it out (builtinAgents' lines)
   agentListeners: new Set(), // the panels, which hear when the agents change (subscribeAgents)
   refreshing: null, // refreshAgents' read, while it's under way
   conns: new Map(), // harness -> AcpConnection
@@ -5133,7 +5134,7 @@ export const AgentService = {
   async useBuiltin() {
     const found = await builtinAgents();
     if (!found.config) {
-      this.setAgents(null, { missing: found.missing });
+      this.setAgents(null, { missing: found.missing, lines: found.lines });
       throw new Error(found.missing);
     }
     this.setAgents(found.config, { builtin: found });
@@ -5145,11 +5146,12 @@ export const AgentService = {
    * line saying what's missing, change, a chat that never had a session
    * goes to an agent that can run (rehome), and the panels hear of it.
    */
-  setAgents(config, { builtin = null, missing = null } = {}) {
+  setAgents(config, { builtin = null, missing = null, lines = null } = {}) {
     const before = JSON.stringify([Object.keys(this.config?.agents ?? {}), this.missing]);
     this.config = config;
     this.builtin = builtin;
     this.missing = missing;
+    this.missingLines = lines;
     if (JSON.stringify([Object.keys(config?.agents ?? {}), missing]) === before) {
       return;
     }
@@ -5282,9 +5284,16 @@ export const AgentService = {
   },
 
   /** Throws harnessAvailable's reason unless the agent may run now. A
-   * built-in agent that isn't there goes by its name, not its id. */
+   * built-in agent that isn't there goes by its name, not its id. With no
+   * agent found at all, the error is the line saying what to do, which the
+   * panel lays out as the empty chat's (renderMessage): a question through
+   * a process started before the agents went says it too, not only one
+   * that starts a process (loadConfig's error). */
   mustRun(harness) {
     const { ok, reason } = this.harnessAvailable(harness);
+    if (!ok && this.missing && !this.config?.agents?.[harness]) {
+      throw new Error(this.missing);
+    }
     if (!ok) {
       throw new Error(`${this.config?.agents?.[harness]?.name || AGENT_NAMES[harness] || harness} can't run in the sidebar: ${reason}.`);
     }

@@ -54,11 +54,11 @@ export const INSTALL_COMMANDS = {
 };
 
 /**
- * The line's commands, which the panel shows as code to copy (panel.js,
- * renderNoAgent): the install commands, and each CLI's own name, which
- * the user runs once in Terminal to sign in.
+ * Each built-in agent's command, which the user runs once in Terminal to
+ * sign in: the panel shows it as code where the line names it (panel.js,
+ * fillNoAgent).
  */
-export const LINE_COMMANDS = [...Object.values(INSTALL_COMMANDS), ...AGENTS.map(spec => spec.cli)];
+export const CLI_NAMES = AGENTS.map(spec => spec.cli);
 
 /** Each built-in agent's name by its id: "Claude Code", "Codex". */
 export const AGENT_NAMES = Object.fromEntries(AGENTS.map(spec => [spec.id, spec.name]));
@@ -153,10 +153,13 @@ function realFolder(path) {
  * - config: `{default, agents}` (the shape AgentService reads), or null when
  *   none can run;
  * - found: per agent, its CLI and adapter (null where missing);
- * - missing: one line saying what's missing when none can run, else null;
+ * - missing: one line saying what's missing when none can run, else null,
+ *   for doctor and errors;
+ * - lines: the same as the panel lays it out (panel.js, fillNoAgent), each
+ *   install command on a line of its own: `{text}`, or `{name, command}`;
  * - folder: the adapters' folder.
  *
- * @returns {Promise<{config: object|null, found: Record<string, {cli: string|null, adapter: string|null}>, node: string|null, missing: string|null, folder: string}>}
+ * @returns {Promise<{config: object|null, found: Record<string, {cli: string|null, adapter: string|null}>, node: string|null, missing: string|null, lines: object[]|null, folder: string}>}
  */
 export async function builtinAgents() {
   const folder = agentsFolder();
@@ -182,28 +185,34 @@ export async function builtinAgents() {
   }
   const ids = Object.keys(agents);
   if (ids.length) {
-    return { config: { default: ids[0], agents }, found, node: hasNode ? node : null, missing: null, folder };
+    return { config: { default: ids[0], agents }, found, node: hasNode ? node : null, missing: null, lines: null, folder };
   }
-  // One line: what the user can do about each missing piece.
-  const parts = [];
+  // What the user can do about each missing piece: the CLI, then zenius's
+  // own install.
   const withCli = AGENTS.filter(spec => found[spec.id].cli);
-  if (!withCli.length) {
-    parts.push(`install Claude Code (${INSTALL_COMMANDS.claude}) or Codex (${INSTALL_COMMANDS.codex}) in Terminal, then run ${AGENTS.map(spec => spec.cli).join(" or ")} there to sign in`);
-  }
+  let installer = null;
   if (!Object.values(found).some(f => f.adapter)) {
-    parts.push(`run zenius's installer again, for its agent adapters in ${tilde(folder)}`);
+    installer = `run zenius's installer again, for its agent adapters in ${tilde(folder)}`;
   } else if (!hasNode) {
-    parts.push(`run zenius's installer again, since its link to Node (${tilde(node)}) is missing or broken`);
+    installer = `run zenius's installer again, since its link to Node (${tilde(node)}) is missing or broken`;
   } else if (withCli.length) {
     // A CLI, and adapters, but not that CLI's.
-    parts.push(`run zenius's installer again, for the adapter of ${withCli.map(spec => spec.name).join(" and ")} in ${tilde(folder)}`);
+    installer = `run zenius's installer again, for the adapter of ${withCli.map(spec => spec.name).join(" and ")} in ${tilde(folder)}`;
   }
-  const todo = parts.join("; ");
-  let missing = `No agent found. ${todo.charAt(0).toUpperCase()}${todo.slice(1)}.`;
-  if (parts.length === 1 && !withCli.length) {
-    // Only the CLI: the sidebar looks again (AgentService.refreshAgents), so
-    // the user needn't restart Zen, which zenius never asks.
-    missing += " The sidebar finds it without a restart.";
-  }
-  return { config: null, found, node: hasNode ? node : null, missing, folder };
+  const signIn = `run ${CLI_NAMES.join(" or ")} there to sign in`;
+  // Only the CLI: the sidebar looks again (AgentService.refreshAgents), so
+  // the user needn't restart Zen, which zenius never asks.
+  const noRestart = !withCli.length && !installer ? " The sidebar finds it without a restart." : "";
+  const capital = text => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+  const parts = [!withCli.length && `install Claude Code (${INSTALL_COMMANDS.claude}) or Codex (${INSTALL_COMMANDS.codex}) in Terminal, then ${signIn}`, installer].filter(Boolean);
+  const missing = `No agent found. ${capital(parts.join("; "))}.${noRestart}`;
+  const lines = withCli.length
+    ? [{ text: missing }]
+    : [
+        { text: "No agent found. Install one in Terminal:" },
+        ...AGENTS.map(spec => ({ name: spec.name, command: INSTALL_COMMANDS[spec.id] })),
+        { text: `Then ${signIn}.${noRestart}` },
+        ...(installer ? [{ text: `${capital(installer)}.` }] : []),
+      ];
+  return { config: null, found, node: hasNode ? node : null, missing, lines, folder };
 }
