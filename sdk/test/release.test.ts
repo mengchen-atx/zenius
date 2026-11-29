@@ -496,6 +496,9 @@ describe("the release's install.sh", () => {
       result.out,
     );
     assert.match(result.out, /then run this again: nothing has changed/);
+    // The hint holds on either Mac: Homebrew's prefix is /opt/homebrew on
+    // Apple silicon and /usr/local on Intel, and brew prints the right one.
+    assert.ok(result.out.includes(`Put Node ${sandboxNode} first (with Homebrew, "$(brew --prefix node@${sandboxNode})/bin"), then`), result.out);
     assert.ok(!existsSync(join(m.home, ".zenius/release")), "nothing unpacked into ~/.zenius");
     assert.ok(!existsSync(join(m.profile, "chrome/JS/zenius.uc.js")), "the profile is untouched");
     assert.equal(readFileSync(launcher, "utf8"), text, "the launcher is untouched");

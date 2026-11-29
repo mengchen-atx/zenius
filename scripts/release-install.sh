@@ -227,7 +227,7 @@ if [[ -f $bin_dir/zenius && ! -L $bin_dir/zenius ]] && sed -n 2p "$bin_dir/zeniu
   want=$(sed -n 's/^SANDBOX_NODE_MAJOR=\([0-9][0-9]*\)$/\1/p' "$src/scripts/install-cli.sh")
   have=$(node -p process.versions.node)
   if [[ -n $want && ${have%%.*} != "$want" ]]; then
-    die "$bin_dir/zenius is the sandboxed launcher, which this release keeps, and it needs Node $want first on PATH; node is $have ($(command -v node)). Put Node $want first (on a Mac, Homebrew's is in /opt/homebrew/opt/node@$want/bin), then run this again: nothing has changed"
+    die "$bin_dir/zenius is the sandboxed launcher, which this release keeps, and it needs Node $want first on PATH; node is $have ($(command -v node)). Put Node $want first (with Homebrew, \"\$(brew --prefix node@$want)/bin\"), then run this again: nothing has changed"
   fi
 fi
 

@@ -245,7 +245,7 @@ if ((sandbox)); then
   done
   node_version=$(node -p process.versions.node 2>/dev/null || echo none)
   [[ ${node_version%%.*} == "$SANDBOX_NODE_MAJOR" ]] ||
-    sandbox_error "it needs Node $SANDBOX_NODE_MAJOR first on PATH, and found $node_version ($(command -v node || echo "no node")); Homebrew's Node 24 is in /opt/homebrew/opt/node@24/bin"
+    sandbox_error "it needs Node $SANDBOX_NODE_MAJOR first on PATH, and found $node_version ($(command -v node || echo "no node")); with Homebrew, put \"\$(brew --prefix node@$SANDBOX_NODE_MAJOR)/bin\" first on PATH"
   home_real=$(cd "$HOME" && pwd -P)
   # The folder scripts may also read (--read-dir), such as ~/Downloads: as
   # given, else what the launcher there has, else none. It's held to the

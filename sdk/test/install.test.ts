@@ -939,7 +939,7 @@ describe("scripts/install-cli.sh --sandbox", () => {
     const result = install(home, ["--sandbox"], { env: { ...sandboxEnv(home), PATH: `${tools}:${process.env.PATH}` } });
     assert.equal(result.code, 1, result.out);
     assert.ok(
-      result.out.includes(`error    --sandbox: it needs Node 24 first on PATH, and found 23.5.0 (${join(tools, "node")}); Homebrew's Node 24 is in /opt/homebrew/opt/node@24/bin\n`),
+      result.out.includes(`error    --sandbox: it needs Node 24 first on PATH, and found 23.5.0 (${join(tools, "node")}); with Homebrew, put "$(brew --prefix node@24)/bin" first on PATH\n`),
       result.out,
     );
     assert.deepEqual(readdirSync(home), ["tools"]);

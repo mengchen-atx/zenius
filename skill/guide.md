@@ -40,20 +40,19 @@ EOF
 If a sandbox blocks heredocs, use `zenius nodejs -e '<code>'`, with
 double-quoted JavaScript strings and `'\''` for any single quote.
 
-The script runs in Node.js, not in the web Page: zenius's helpers and Node.js
-APIs work there; Page globals such as `window`, `document` and `location`
-don't. Put browser-side JavaScript inside `page.evaluate()`. Don't import
-Playwright or launch another browser.
+The script runs in Node.js, not in the web Page: Page globals such as `window`,
+`document` and `location` don't work there. Put browser-side JavaScript inside
+`page.evaluate()`. Don't import Playwright or launch another browser.
 
-It runs as an ES module body with top-level `await`, in a new Node.js process
-started in your shell's working directory and environment; load built-ins with
-dynamic imports such as `await import("node:fs/promises")`. Methods that
-read files, such as `setInputFiles()`, take absolute paths. `screenshot()` and
-`saveAs()` also take a relative path, which lands in the working folder
-(`~/zenius-files` unless the install set another), as finished downloads do;
-in the sandboxed CLI (`zenius --version` ends in `sandboxed`), use relative
-ones. `references/files.md` in the zenius Skill directory says which other
-folders scripts may read and write.
+It runs as an ES module body with top-level `await`, in your shell's working
+directory and environment; load built-ins with dynamic imports such as
+`await import("node:fs/promises")`. The sandboxed CLI (`zenius --version` ends
+in `sandboxed`) passes only a few variables: put values in the script. Methods
+that read files, such as `setInputFiles()`, take absolute paths. `screenshot()`
+and `saveAs()` also take a relative path, which lands in the working folder
+(`~/zenius-files` by default), as finished downloads do; in the sandboxed CLI,
+use relative ones. `references/files.md` in the zenius Skill directory says
+which other folders scripts may read and write.
 
 zenius has a small API of its own, not Playwright's, even where names and
 options look alike: use only the TaskSpace, Page, FileChooser, mouse, and
