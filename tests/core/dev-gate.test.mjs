@@ -87,7 +87,8 @@ function keepZenLog(logFile, child, profile) {
   try {
     let onProfile;
     try {
-      onProfile = execFileSync("ps", ["-u", String(process.getuid()), "-o", "pid=,ppid=,etimes=,args="], { encoding: "utf8" })
+      // The account's agents' long command lines can pass execFileSync's 1 MiB default.
+      onProfile = execFileSync("ps", ["-u", String(process.getuid()), "-o", "pid=,ppid=,etimes=,args="], { encoding: "utf8", maxBuffer: 64 << 20 })
         .split("\n")
         .filter(line => line.includes(profile))
         .join("\n");

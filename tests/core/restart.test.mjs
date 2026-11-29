@@ -94,7 +94,9 @@ function devZenPid() {
   if (Number.isInteger(recorded) && recorded > 1 && names(commandOf(recorded))) {
     return recorded;
   }
-  for (const row of execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" }).split("\n")) {
+  // Every process's command line, which on a busy machine passes
+  // execFileSync's 1 MiB default.
+  for (const row of execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8", maxBuffer: 64 << 20 }).split("\n")) {
     const m = /^\s*(\d+)\s+(.*)$/.exec(row);
     if (m && names(m[2])) {
       return Number(m[1]);

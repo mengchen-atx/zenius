@@ -6,14 +6,14 @@
 // arguments), against a stand-in Zen.app in the test's own folder, with HOME
 // and ZENIUS_DEV_HOME the test's too.
 import assert from "node:assert/strict";
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { after, test } from "node:test";
+import { after, afterEach, test } from "node:test";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const script = join(ROOT, "scripts", "zen-dev.sh");
@@ -30,11 +30,51 @@ const ID = "io.github.zhuconv.zenius.zen-dev";
 mkdirSync(home);
 mkdirSync(state);
 
-const running = new Set();
-after(() => {
-  for (const child of running) child.kill("SIGKILL");
-  rmSync(root, { recursive: true, force: true });
-});
+/**
+ * The processes a test started, each with whether it leads a process group
+ * of its own. Each ends when its test ends, pass or fail: one left running
+ * from a copy keeps that copy in use for the tests after it.
+ */
+const running = new Map();
+afterEach(() => Promise.all([...running.keys()].map(stop)));
+after(() => rmSync(root, { recursive: true, force: true }));
+
+/** Starts a process that ends with its test. */
+function start(command, args, options = {}) {
+  const child = spawn(command, args, options);
+  running.set(child, Boolean(options.detached));
+  return child;
+}
+
+/**
+ * Ends a process the test started as a crash would, SIGKILL, and its whole
+ * group with it when it leads one. Resolves once it has exited.
+ */
+async function stop(child) {
+  const group = running.get(child);
+  running.delete(child);
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, "exit");
+  if (group) process.kill(-child.pid, "SIGKILL");
+  else child.kill("SIGKILL");
+  await exited;
+}
+
+/**
+ * Waits until ps shows the child under the name it runs as, the way
+ * zen-dev.sh's scan of every process will see it. It reads the child's line
+ * alone: every process's together can pass execFileSync's 1 MiB output
+ * limit on a busy machine.
+ */
+async function untilShown(child, name) {
+  let args = "";
+  for (let i = 0; i < 40; i++) {
+    args = spawnSync("ps", ["-o", "args=", "-p", String(child.pid)], { encoding: "utf8" }).stdout ?? "";
+    if (args.includes(name)) return;
+    await new Promise(r => setTimeout(r, 50));
+  }
+  assert.fail(`ps never showed pid ${child.pid} as ${name}: ${JSON.stringify(args.trim())}`);
+}
 
 const NOTE = `{ printf '%s' "$(basename "$0")"; for a in "$@"; do printf '\\t%s' "$a"; done; printf '\\n'; } >>"$STUB_CALLS"`;
 const LAST = `for last; do :; done`;
@@ -290,11 +330,8 @@ test("a new Zen version gets a new copy, and an old one goes once no Zen runs fr
   const sleeper = join(old, "zenius-dev-zen.app", "Contents", "MacOS", "sleeper");
   // A process that runs from the copy, as ps shows it: the system's own sleep
   // under that name. macOS kills a copy of /bin/sleep as it starts.
-  const child = spawn("sleep", ["60"], { argv0: sleeper, stdio: "ignore" });
-  running.add(child);
-  for (let i = 0; i < 40 && !execFileSync("ps", ["-axo", "args="], { encoding: "utf8" }).includes(sleeper); i++) {
-    await new Promise(r => setTimeout(r, 50));
-  }
+  const child = start("sleep", ["60"], { argv0: sleeper, stdio: "ignore" });
+  await untilShown(child, sleeper);
 
   makeSource("20990202000000");
   const before = snapshot(source);
@@ -317,9 +354,7 @@ test("a new Zen version gets a new copy, and an old one goes once no Zen runs fr
     writeFileSync(join(dir, "active-update.xml"), "<updates/>\n");
   }
 
-  child.kill();
-  await once(child, "exit");
-  running.delete(child);
+  await stop(child);
   resetCalls();
   const third = await zenDev(["--app", "path"]);
   assert.equal(third.stdout, second.stdout);
@@ -381,16 +416,13 @@ test("a start killed while it held the lock leaves none to wait on: the next mak
     PATH: `${macTools}:${dirname(process.execPath)}:/usr/bin:/bin`,
   };
   delete env.ZEN_BIN;
-  const killed = spawn("bash", [script, "--app", "path"], { env, stdio: "ignore", detached: true });
-  running.add(killed);
+  const killed = start("bash", [script, "--app", "path"], { env, stdio: "ignore", detached: true });
   // The stand-in cp notes its call, then sleeps.
   const copying = () => callsOf("cp").length === 1;
   for (let i = 0; i < 250 && !copying(); i++) await new Promise(r => setTimeout(r, 20));
   assert.ok(copying() && existsSync(join(apps, ".lock")), "it holds the lock while it copies");
   // As a crash would: the start and its cp at once, with no EXIT trap.
-  process.kill(-killed.pid, "SIGKILL");
-  await once(killed, "exit");
-  running.delete(killed);
+  await stop(killed);
 
   const t0 = Date.now();
   const made = await zenDev(["--app", "path"]);
@@ -418,8 +450,7 @@ test("a half-made copy stays while its maker runs, and goes once the maker is go
   makeSource("20990909000000");
   mkdirSync(apps, { recursive: true });
   // A maker still copying, one that died, and one from before makers named their folders.
-  const child = spawn("sleep", ["60"], { stdio: "ignore" });
-  running.add(child);
+  const child = start("sleep", ["60"], { stdio: "ignore" });
   const ended = spawn("true", [], { stdio: "ignore" });
   await once(ended, "exit");
   const live = join(apps, `.make.${child.pid}.aaaaaa`);
@@ -433,9 +464,7 @@ test("a half-made copy stays while its maker runs, and goes once the maker is go
   assert.ok(existsSync(live), "a maker that still runs keeps its folder");
   assert.ok(!existsSync(dead) && !existsSync(old), "the others go");
 
-  child.kill();
-  await once(child, "exit");
-  running.delete(child);
+  await stop(child);
   const removed = await zenDev(["--app", "remove"]);
   assert.equal(removed.status, 0, removed.stderr);
   assert.ok(!existsSync(apps), "once its maker is gone, so is its folder");
@@ -526,19 +555,14 @@ test("--app status lists the copies and --app remove removes them, but not one a
   const sleeper = join(copy, "Contents", "MacOS", "sleeper");
   // A process that runs from the copy, as ps shows it: the system's own sleep
   // under that name. macOS kills a copy of /bin/sleep as it starts.
-  const child = spawn("sleep", ["60"], { argv0: sleeper, stdio: "ignore" });
-  running.add(child);
-  for (let i = 0; i < 40 && !execFileSync("ps", ["-axo", "args="], { encoding: "utf8" }).includes(sleeper); i++) {
-    await new Promise(r => setTimeout(r, 50));
-  }
+  const child = start("sleep", ["60"], { argv0: sleeper, stdio: "ignore" });
+  await untilShown(child, sleeper);
   const busy = await zenDev(["--app", "remove"]);
   assert.equal(busy.status, 1, busy.stderr);
   assert.ok(existsSync(copy), "a copy a Zen runs from stays");
   assert.match((await zenDev(["--app", "status"])).stdout, /, in use$/m);
 
-  child.kill();
-  await once(child, "exit");
-  running.delete(child);
+  await stop(child);
   const saved = join(home, "Library", "Saved Application State", `${ID}.savedState`);
   mkdirSync(saved, { recursive: true });
   // The copy's update folder, one a copy removed some other way left, and
