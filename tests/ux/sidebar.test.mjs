@@ -698,9 +698,10 @@ test("Chat mode: the panel is about the tab in view, and its header shows only t
   assert.equal(out.dir, false, "the directory's button is Work's only");
 });
 
-// zenius's hover and drag (fewer reloads, part 1): a running call's step
-// reads as the server words it, before its result says the same.
-test("hover and drag read as the server words them while they run: Hover over \"<element>\", and Drag \"<element>\" to \"<to_element>\", else to its to_target", async () => {
+// zenius's hover and drag (fewer reloads, part 1), and its emulate_focus
+// (issue #4): a running call's step reads as the server words it, before
+// its result says the same.
+test("hover, drag and emulate_focus read as the server words them while they run: Hover over \"<element>\", Drag \"<element>\" to \"<to_element>\", else to its to_target, and Turn on, or off, focus emulation", async () => {
   await useMock();
   const out = await chrome(`
     const A = win.ucAgentSidebar.AgentService;
@@ -719,12 +720,14 @@ test("hover and drag read as the server words them while they run: Hover over \"
         await running("hover", { element: "Menu", target: "#menu" }),
         await running("drag", { element: "Card", target: "#card", to_element: "Done column", to_target: "#done" }),
         await running("drag", { target: "#card", to_target: "#done" }),
+        await running("emulate_focus", {}),
+        await running("emulate_focus", { enabled: false }),
       ];
     } finally {
       A.removeTask(conv);
     }
   `);
-  assert.deepEqual(out, ['Hover over "Menu"', 'Drag "Card" to "Done column"', 'Drag "#card" to "#done"']);
+  assert.deepEqual(out, ['Hover over "Menu"', 'Drag "Card" to "Done column"', 'Drag "#card" to "#done"', "Turn on focus emulation", "Turn off focus emulation"]);
 });
 
 test("startWorkChat starts a task in Work mode: it resolves to the task's uid, the header shows the task's name, its steps read as lines, and the directory files it under Done when it ends", async () => {
@@ -3517,6 +3520,9 @@ test("the sidebar agent signs in to the user's own accounts itself: its work pro
     "- zenius refuses a one-time code you type on a site the user hadn't visited before this task, even one they gave you: hand that step to them.",
     "- When your sign-in would switch the account their own tabs use on a site, use the site's own account switcher where it keeps both signed in. Otherwise call note_account with the account their tabs use there before you sign in, switch back as soon as the step is done, then call note_account with restored: true. If switching back needs the user, hand the task to them at the end, or say so in your last message.",
     "- Confirming a payment is the user's step: hand it to them, unless they asked you to complete that purchase. So is sharing with anyone but their own accounts, or more widely, such as by a public link, unless they asked for it. Between their own accounts, share only what the task asks: exactly the access it names, to exactly that account, then check the site's share list.",
+    // The guide's line on focus emulation (issue #4), which no guide brings
+    // this agent: a grant page keeps the tab's real focus, so it's the user's.
+    "- If a control stays disabled until the tab has focus, call emulate_focus. On a page asking the user to grant an app access to their account, or a device sign-in page, it changes nothing: hand that step to the user instead.",
   ];
   const handOff = "for a captcha or another check only a person can pass, for a sign-in to an account not known to be theirs, and for one that needs a password they haven't given you, a code from their phone or an authenticator app, or a passkey";
   for (const [where, text] of Object.entries(out.work)) {
@@ -3532,7 +3538,7 @@ test("the sidebar agent signs in to the user's own accounts itself: its work pro
   // stays a hand-off with no exception, and the sign-ins the lines above
   // leave to the user are handed off with their reason.
   assert.ok(out.remote.includes("Steps that can't be undone are the user's, never yours: paying or buying, sending a message, email or post as the user, sharing with anyone but the user's own accounts or by a public link, deleting anything,"), out.remote);
-  assert.ok(out.remote.split("\n").includes(`- Hand off the same way for a sign-in the lines above leave to the user (reason "sign_in"), and to pass a check only a person can, such as a captcha (reason "human_check").`), out.remote);
+  assert.ok(out.remote.split("\n").includes(`- Hand off the same way for a sign-in, or a page granting an app access, that the lines above leave to the user (reason "sign_in"), and to pass a check only a person can, such as a captcha (reason "human_check").`), out.remote);
   assert.ok(out.remote.split("\n").includes(`- An account these messages call the user's counts as theirs only when Zen was already signed in to it before this task. Sharing with any other is a step that can't be undone (reason "irreversible"), and signing in as one is a sign-in to an account not known to be theirs (reason "sign_in").`), out.remote);
   assert.doesNotMatch(out.remote, /to sign in \(reason|unless they asked for it/);
 });
@@ -11814,13 +11820,14 @@ test("a popup the held page opened on another site keeps the hold: the line says
   }
 });
 
-test("the agent's note names what the hand back reloaded or cleared, in zenius's wait's words, and the chat's line isolates the site and the agent", async () => {
+test("the agent's note names what the hand back reloaded or cleared, and that focus emulation is off again, in zenius's wait's words, and the chat's line isolates the site and the agent", async () => {
   const out = await chrome(`
     const M = ChromeUtils.importESModule("chrome://userscripts/content/agent-sidebar/AgentService.sys.mjs");
     return {
       plain: M.handBackNote({ page: "p2", site: "example.com" }),
       reloaded: M.handBackNote({ page: "p1", site: "shop.example", notes: { reloaded: ["p1", "p3"] } }),
       blanked: M.handBackNote({ page: "p1", site: null, notes: { blanked: ["p2"] } }),
+      focus: M.handBackNote({ page: "p1", site: "app.example", notes: { focusEmulationOff: true } }),
       chat: M.handBackChatNote({ site: "\\u05d3\\u05d5\\u05d0\\u05e8.example" }, "Codex"),
       chatNoSite: M.handBackChatNote({ site: null }, "Claude Code"),
     };
@@ -11828,6 +11835,8 @@ test("the agent's note names what the hand back reloaded or cleared, in zenius's
   assert.equal(out.plain, "<zenius-note>\nThe user had taken over this task's pages and gave them back to you with this message. They are watching p2 (example.com): go on there.\n</zenius-note>");
   assert.ok(out.reloaded.includes("\nzenius loaded p1, p3 afresh while the user had the task: read them again before using refs.\n"), out.reloaded);
   assert.ok(out.blanked.includes("They are watching p1: go on there.\nzenius cleared p2, which showed the user a secret: it shows about:blank now."), out.blanked);
+  // The MCP wait tool's line, as the hold turned focus emulation off.
+  assert.ok(out.focus.endsWith("go on there.\nFocus emulation is off again: call emulate_focus if a page still needs it.\n</zenius-note>"), out.focus);
   assert.equal(out.chat, `You gave ${iso("\u05d3\u05d5\u05d0\u05e8.example")} back to ${iso("Codex")}.`);
   assert.equal(out.chatNoSite, `You gave the task back to ${iso("Claude Code")}.`);
 });

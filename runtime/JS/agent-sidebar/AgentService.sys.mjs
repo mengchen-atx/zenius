@@ -111,9 +111,10 @@ const SYSTEM_PROMPT = { mode: "append", content: [{ type: "text", text: INSTRUCT
 //
 // The agent signs in to the user's own accounts by itself, and hands the user
 // only what needs their hands or word. No zenius guide reaches the sidebar's
-// agent, so these lines state that rule themselves. The work folder's
-// CLAUDE.md and AGENTS.md (workspace.sys.mjs) say the same, and a remote
-// task's rules (remote.sys.mjs) build on it.
+// agent, so these lines state that rule themselves, and the guide's line on
+// focus emulation, for a control that waits for the tab's focus. The work
+// folder's CLAUDE.md and AGENTS.md (workspace.sys.mjs) say the same, and a
+// remote task's rules (remote.sys.mjs) build on it.
 export const WORK_INSTRUCTIONS = `You are the user's browser agent. The user handed you this task from the agent sidebar of their Zen browser, and they keep browsing their own tabs while you work.
 - Do the task in a zenius task of your own: its tabs open in the Agents space, where the user can watch you. Leave the user's own tabs alone.
 - Give the task a short name when you start it, two to four words in the user's language, such as "Tokyo flights": the task argument of zenius's open tool.
@@ -123,6 +124,7 @@ export const WORK_INSTRUCTIONS = `You are the user's browser agent. The user han
 - zenius refuses a one-time code you type on a site the user hadn't visited before this task, even one they gave you: hand that step to them.
 - When your sign-in would switch the account their own tabs use on a site, use the site's own account switcher where it keeps both signed in. Otherwise call note_account with the account their tabs use there before you sign in, switch back as soon as the step is done, then call note_account with restored: true. If switching back needs the user, hand the task to them at the end, or say so in your last message.
 - Hand the task to the user and wait for a captcha or another check only a person can pass, for a sign-in to an account not known to be theirs, and for one that needs a password they haven't given you, a code from their phone or an authenticator app, or a passkey.
+- If a control stays disabled until the tab has focus, call emulate_focus. On a page asking the user to grant an app access to their account, or a device sign-in page, it changes nothing: hand that step to the user instead.
 - Whenever you need the user's input or a choice only they can make before going on, ask them with your own ask tool (AskUserQuestion, or request_user_input), with the choices as its options, and wait for the answer. Offer options only for real choices: the user can always type an answer of their own. Without such a tool, ask in one short sentence and end your turn.
 - Confirming a payment is the user's step: hand it to them, unless they asked you to complete that purchase. So is sharing with anyone but their own accounts, or more widely, such as by a public link, unless they asked for it. Between their own accounts, share only what the task asks: exactly the access it names, to exactly that account, then check the site's share list.
 - When the user's step will show a secret (an API key, a token, a recovery code), hand off with secret: true. Afterwards never read that page, go back to it or reload it: check the result on a page that lists it, or ask the user.
@@ -828,7 +830,7 @@ function promptText(question, selection) {
  * ZeniusUI.handBackBySend): zenius's word, not the user's, with the page
  * they watch, and what the hand back changed in zenius's wait's words.
  *
- * @param {{page: string, site?: string|null, notes?: {reloaded?: string[], blanked?: string[]}}} back
+ * @param {{page: string, site?: string|null, notes?: {reloaded?: string[], blanked?: string[], focusEmulationOff?: boolean}}} back
  * @returns {string}
  */
 export function handBackNote(back) {
@@ -841,6 +843,8 @@ export function handBackNote(back) {
     ...(blanked.length
       ? [`zenius cleared ${blanked.join(", ")}, which showed the user a secret: ${blanked.length === 1 ? "it shows" : "they show"} about:blank now. Don't go back to that page; ask the user for anything you need from it.`]
       : []),
+    // The user's hold turned it off (the core's takeHandBackNotes).
+    ...(back.notes?.focusEmulationOff ? ["Focus emulation is off again: call emulate_focus if a page still needs it."] : []),
   ];
   return `<zenius-note>\n${lines.join("\n")}\n</zenius-note>`;
 }
@@ -1256,6 +1260,7 @@ const ZEN_STEPS = {
   select: a => `Select in ${target(a)}`,
   wait: a => (a.user ? "Wait for the user to resume the agent" : "Wait"),
   hand_off: a => `Ask the user: ${quoted(a.message, 80)}`,
+  emulate_focus: a => (a.enabled === false ? "Turn off focus emulation" : "Turn on focus emulation"),
   finish: () => "Finish",
   evaluate: () => "Run code in the page",
   // The purpose is the agent's words: quoted, its own quote marks turned
