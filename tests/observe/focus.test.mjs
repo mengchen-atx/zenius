@@ -357,22 +357,35 @@ test("G3: a passkey request still waits for the user: it hands the task over, an
   });
 });
 
-test("a page restored from the cache gets its focus again, as at its load", async () => {
+test("a page restored from the cache gets its focus again, as at its load", async t => {
   await env.inSpace("focus cache", async page => {
     await emulate(page, true);
     await page.goto(`${base}/bf/gate`, { waitUntil: "load" });
     await sleep(900);
     assert.equal((await probe(page)).enabled, true);
-    await page.goto(`${base}/bf/next`, { waitUntil: "load" });
-    // zenius has no page.goBack: the page goes back itself, as a back
-    // link's history.back() does.
-    await env.call("dev.evalContent", { ...page.P, code: "history.back(); return true;" });
-    await until(async () => (await page.call("page.url")) === `${base}/bf/gate`, "the way back");
-    await sleep(900);
-    const seen = await probe(page);
+    // Gecko may still load the page afresh at Back: as the agent's goto
+    // leaves it, Gecko can count that navigation's own channel as a request
+    // still pending in the page and keep the page out of the cache (its
+    // bfcache log; about one run of this file in seven). Nothing of zenius's
+    // blocks the cache or empties it there. So the round trip goes again, up
+    // to three times, only while the page misses the cache: the focus checks
+    // below run once, on the page that came back from it.
+    let seen = null;
+    for (let trip = 1; trip <= 3 && !seen?.log.includes("pageshow:persisted"); trip++) {
+      if (seen) {
+        t.diagnostic(`round trip ${trip - 1}: Back loaded the page afresh (${seen.log})`);
+      }
+      await page.goto(`${base}/bf/next`, { waitUntil: "load" });
+      // zenius has no page.goBack: the page goes back itself, as a back
+      // link's history.back() does.
+      await env.call("dev.evalContent", { ...page.P, code: "history.back(); return true;" });
+      await until(async () => (await page.call("page.url")) === `${base}/bf/gate`, "the way back");
+      await sleep(900);
+      seen = await probe(page);
+    }
     const log = seen.log.split(",");
     const restored = log.slice(log.lastIndexOf("pageshow:persisted"));
-    assert.equal(restored[0], "pageshow:persisted", `restored from the cache: ${seen.log}`);
+    assert.equal(restored[0], "pageshow:persisted", `restored from the cache within three round trips: ${seen.log}`);
     assert.ok(restored.includes("focus:true") && restored.at(-1) === "enabled", seen.log);
     assert.equal(seen.enabled, true, seen.log);
   });
