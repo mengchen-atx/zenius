@@ -152,6 +152,27 @@ const USER_INPUT_WAIT_MS = 2000;
 const EARLY_LOAD_WAIT_MS = 30_000;
 /** How long a tab the agent takes waits for its documents' guards. */
 const GUARD_TIMEOUT_MS = 2000;
+/** How long a call on a restored page waits for its document to reach the parent (#untilRestoredChecked), when the call names no timeout. */
+const RESTORED_CALL_WAIT_MS = 10_000;
+/** The methods that replace a page's document or give it up, so a restored one still to come costs nothing. */
+const REPLACING_METHODS = new Set(["page.goto", "pages.close", "pages.release"]);
+/**
+ * Test-only (tests/core/restart.test.mjs): the restart rebuild looks at the
+ * task tabs as if Zen's restored documents hadn't reached the parent yet,
+ * the race where a content process made one before the task set reached it
+ * and its commit reached the parent only after the rebuild. The rebuild
+ * clears it, so it holds for one start.
+ */
+const PREF_REBUILD_BEFORE_COMMIT = "zenius.test.rebuildBeforeCommit";
+/**
+ * Test-only, beside PREF_REBUILD_BEFORE_COMMIT: the restored documents also
+ * count as not there yet (#checkRestored, and the replacing methods' skip),
+ * as when the commit is still on its way at the agent's first call. 1: until
+ * a call waits on one. 2: until a waiting call has timed out, then until the
+ * next waits. 3: until a replacing method goes on without waiting, whose
+ * check then runs before the method's own load. Cleared at the rebuild too.
+ */
+const PREF_HOLD_RESTORED_UNTIL_CALL = "zenius.test.holdRestoredUntilCall";
 /**
  * At most this many clean copies on demand of one tab within `windowMs`. A
  * written page needs one per document it gets written in; more means each
@@ -797,7 +818,11 @@ class Service {
     // DOMWindowCreated): those go.
     for (const tab of joined) {
       evictBFCache(tab.linkedBrowser.browserId);
-      this.installGuards(tab);
+      // Test-only: the restart rebuild's look came before the tab's restored
+      // document reached the parent, so this one went to its initial one.
+      if (!this.#rebuildBeforeCommit) {
+        this.installGuards(tab);
+      }
     }
     // A tab that leaves keeps the documents it had in the task, guards and
     // the agent's code included, in its back-forward cache: Back loads them
@@ -974,6 +999,15 @@ class Service {
 
   /** Page record → the settling under way (#settleBeforeStart), which other calls on it wait for. */
   #beforeStartRuns = new WeakMap();
+
+  /**
+   * Restored task pages whose top document the restart rebuild didn't see
+   * (none yet, or the initial one), page record → { run, replaced }: the
+   * check under way (#checkRestored), or null until one other than the
+   * initial document is there to ask; and whether a call of the agent's
+   * replaced the page or gave it up meanwhile (#beforeStartGate).
+   */
+  #restoredUnseen = new Map();
 
   /** Pages whose settling loads them again now: that page.goto goes through the gate. */
   #beforeStartLoads = new WeakSet();
@@ -2419,6 +2453,12 @@ class Service {
   /** @type {Promise<void>|null} until the rebuild ends; null after */
   #rebuilding = null;
   #endRebuild = null;
+  /** Test-only: this rebuild looks before the restored documents' commits (PREF_REBUILD_BEFORE_COMMIT). */
+  #rebuildBeforeCommit = false;
+  /** Test-only: restored documents count as not there yet, while this is 1, 2 or 3 (PREF_HOLD_RESTORED_UNTIL_CALL). */
+  #holdRestored = 0;
+  /** How many calls wait for a restored page's document now (#untilRestoredChecked). */
+  #restoredWaits = 0;
   #rebuildStarted = false;
 
   #startRebuild() {
@@ -2452,6 +2492,10 @@ class Service {
         ),
         new Promise(resolve => lazy.setTimeout(resolve, REBUILD_WAIT_MS)),
       ]);
+      this.#rebuildBeforeCommit = Services.prefs.getBoolPref(PREF_REBUILD_BEFORE_COMMIT, false);
+      Services.prefs.clearUserPref(PREF_REBUILD_BEFORE_COMMIT);
+      this.#holdRestored = Services.prefs.getIntPref(PREF_HOLD_RESTORED_UNTIL_CALL, 0);
+      Services.prefs.clearUserPref(PREF_HOLD_RESTORED_UNTIL_CALL);
       // An Agents Space Zen brought back from an older session file than
       // spaces.json: zenius's by its mark (SPI, "The Agents Space's mark").
       const healed = this.spaces.healAgentsSpace();
@@ -2555,33 +2599,27 @@ class Service {
         if (rec.kind === "task" && !rec.gone) {
           const early = [];
           for (const tab of this.pages.tabsOf(rec)) {
-            if (hasDocument(tab)) {
+            if (hasDocument(tab) && !this.#rebuildBeforeCommit) {
               guarded.push(this.installGuards(tab));
               this.#noteBeforeStart(tab);
               if (secretTaskOf(tab) === rec.id) {
                 early.push(tab);
               }
             }
+            this.#noteRestoredUnseen(tab);
           }
-          // A held secret step's tab among them: that load wrote to the HTTP
-          // cache, and none of its sites was noted. Its mark says overflow,
-          // so its hand back clears every site's caches, and every site's
-          // clear once that load is done. Only after the publish above,
-          // which turned the capture on: what the page loads from then on
-          // writes nothing, so nothing it fetched before the clear stays.
-          if (early.length) {
-            for (const tab of early) {
-              this.pages.overflowSecret(tab);
-            }
-            this.#whenLoaded(early).then(() => this.#clearUnblanked(rec, { sites: new Set(), overflow: true }, "tab loaded before zenius started"));
-          }
+          this.#overflowEarlySecrets(rec, early);
         }
       }
       await Promise.all(guarded);
+      // The restored documents this look didn't see: each is asked, once
+      // it's there, whether its guards came at its own DOMWindowCreated.
+      this.#settleRestoredUnseen();
       this.spaces.maybeRemoveAgentsSpace();
     } catch (e) {
       log("restart rebuild failed:", e.message, e.stack);
     } finally {
+      this.#rebuildBeforeCommit = false;
       const end = this.#endRebuild;
       this.#rebuilding = null;
       this.#endRebuild = null;
@@ -2621,6 +2659,7 @@ class Service {
     }
     // Its document from before zenius started, if any, is gone with its unload.
     this.#beforeStart.delete(page);
+    this.#restoredUnseen.delete(page);
     if (method === "page.goto") {
       return this.#insertUnloaded(tab);
     }
@@ -2661,13 +2700,194 @@ class Service {
    * The rebuild found the tab loaded, by Zen, before zenius started: its
    * document's scripts ran with no guard, and its URL passed no I5 check
    * (#beforeStartGate). The browser's initial blank document is no page's:
-   * a restore load still to come runs after the publish, with the guards.
+   * a restore load still to come runs after the publish, with the guards,
+   * unless its content process made the document before the task set
+   * reached it, and only its commit came after this look (#checkRestored).
    */
   #noteBeforeStart(tab) {
     const page = this.pages.forTab(tab);
     const wg = tab.linkedBrowser?.browsingContext?.currentWindowGlobal;
     if (page && wg && !wg.isInitialDocument) {
       this.#beforeStart.set(page, topDocOf(tab.linkedBrowser));
+    }
+  }
+
+  /**
+   * A held secret step's tabs among a task's documents loaded before
+   * zenius started: that load wrote to the HTTP cache, and none of its
+   * sites was noted. Its mark says overflow, so its hand back clears every
+   * site's caches, and every site's clear once that load is done. Only after
+   * the publish, which turned the capture on: what the page loads from then
+   * on writes nothing, so nothing it fetched before the clear stays.
+   */
+  #overflowEarlySecrets(rec, early) {
+    if (!early.length) {
+      return;
+    }
+    for (const tab of early) {
+      this.pages.overflowSecret(tab);
+    }
+    this.#whenLoaded(early).then(() => this.#clearUnblanked(rec, { sites: new Set(), overflow: true }, "tab loaded before zenius started"));
+  }
+
+  /**
+   * A restored task tab, still loaded, whose top document the rebuild
+   * didn't record: none yet, or the initial one. Its document is asked once
+   * it's there (#checkRestored). An unloaded tab loads with the guards.
+   */
+  #noteRestoredUnseen(tab) {
+    const page = this.pages.forTab(tab);
+    if (page && !isUnloaded(tab) && !this.#beforeStart.has(page)) {
+      this.#restoredUnseen.set(page, { run: null, replaced: false });
+    }
+  }
+
+  /**
+   * Checks the restored documents the rebuild didn't see as they reach the
+   * parent, for as long as a restored tab may take to load. The agent's
+   * first call on such a page, and a finish that would close it, check it
+   * themselves.
+   */
+  async #settleRestoredUnseen() {
+    const end = Date.now() + EARLY_LOAD_WAIT_MS;
+    while (this.#restoredUnseen.size && Date.now() < end) {
+      await Promise.all(
+        [...this.#restoredUnseen.keys()].map(page =>
+          // One page's failure ends only its own check (its run drops the entry).
+          this.#checkRestored(page).catch(e => log(`page ${page.label}: checking its restored document failed: ${e?.message}`))
+        )
+      );
+      if (this.#restoredUnseen.size) {
+        await new Promise(resolve => lazy.setTimeout(resolve, 100));
+      }
+    }
+  }
+
+  /**
+   * A restored task page whose top document the rebuild didn't see, once
+   * one other than the initial document is there: did it get the guards at
+   * its own DOMWindowCreated? One that didn't was made by Zen's restore
+   * before the task set reached its process, and only reached the parent
+   * after the rebuild looked: its first script ran with no guard, as a
+   * document the rebuild sees loaded does. So it gets the same: its guards
+   * now, and the agent's first call loads it again or leaves it to the user
+   * (#beforeStartGate), unless a call of the agent's replaced the page
+   * meanwhile, which settles it as the gate settles one for such a call. A
+   * document that doesn't answer counts as one that didn't (fail closed).
+   * An answer counts only for the document still there: if another came
+   * meanwhile, that one is asked. Resolves true once the page is settled,
+   * false while its document is still to come.
+   *
+   * @returns {Promise<boolean>}
+   */
+  #checkRestored(page) {
+    const entry = this.#restoredUnseen.get(page);
+    if (!entry) {
+      return Promise.resolve(true);
+    }
+    if (entry.run) {
+      return entry.run;
+    }
+    const tab = this.pages.tabFor(page);
+    if (!tab?.linkedBrowser || isUnloaded(tab) || this.pages.forTab(tab) !== page) {
+      // Gone from the task, or unloaded since: its next document loads with the guards.
+      this.#restoredUnseen.delete(page);
+      return Promise.resolve(true);
+    }
+    if (this.#holdRestored) {
+      // Test-only: the commit comes once a call waits on a restored page.
+      if (this.#holdRestored === 1 && this.#restoredWaits > 0) {
+        this.#holdRestored = 0;
+      }
+      return Promise.resolve(false);
+    }
+    const wg = tab.linkedBrowser.browsingContext?.currentWindowGlobal;
+    if (!wg || wg.isInitialDocument) {
+      return Promise.resolve(false);
+    }
+    entry.run = (async () => {
+      const top = topDocOf(tab.linkedBrowser);
+      const fromStart = await this.content(tab.linkedBrowser.browsingContext, "guards#fromStart", {}, { timeout: GUARD_TIMEOUT_MS }).catch(
+        () => false
+      );
+      if (this.#restoredUnseen.get(page) !== entry) {
+        // Unloaded meanwhile: its next document loads with the guards.
+        return true;
+      }
+      if (this.pages.forTab(tab) !== page) {
+        // Gone from the task meanwhile.
+        this.#restoredUnseen.delete(page);
+        return true;
+      }
+      if (topDocOf(tab.linkedBrowser).doc !== top.doc) {
+        // Another document came as this one answered: that one is asked next.
+        entry.run = null;
+        return false;
+      }
+      try {
+        if (fromStart === true) {
+          // Guarded from its start. A restored document can still have come
+          // before it unseen, replaced between two looks by the agent's load
+          // or the page's own, and sit in the back-forward cache, where Back
+          // would bring it back with no guards and no gate: the cache goes,
+          // as a joining tab's does (publishAgentBrowsers).
+          evictBFCache(tab.linkedBrowser.browserId);
+        } else {
+          // One from before the task set: its guards now, and the gate.
+          // Settled already when the agent's own call replaced the page, so
+          // its next call doesn't take that load for a navigation; Back to
+          // this document still brings the gate back.
+          this.#beforeStart.set(page, entry.replaced ? { ...top, settled: true } : top);
+          let rec = null;
+          try {
+            rec = this.spaces.get(page.spaceId);
+          } catch {
+            // The task is gone: nothing to hand back.
+          }
+          if (rec && secretTaskOf(tab) === rec.id) {
+            this.#overflowEarlySecrets(rec, [tab]);
+          }
+          log(`page ${page.label}: its restored document reached the parent after the restart rebuild, its first script without the guards`);
+          await this.installGuards(tab);
+        }
+      } finally {
+        this.#restoredUnseen.delete(page);
+      }
+      return true;
+    })();
+    return entry.run;
+  }
+
+  /**
+   * A call on a restored page the rebuild didn't see waits until the page
+   * is checked (#checkRestored). While its document hasn't reached the
+   * parent, its content process may run the restored one already, the
+   * commit on its way, so the call can't go on: it polls as
+   * #settleRestoredUnseen does, up to its timeout, and then fails rather
+   * than act in a document whose guards zenius can't vouch for.
+   */
+  async #untilRestoredChecked(page, params, method) {
+    const timeout = params?.options?.timeout;
+    const ms = typeof timeout === "number" && Number.isFinite(timeout) && timeout > 0 ? timeout : RESTORED_CALL_WAIT_MS;
+    const end = Date.now() + ms;
+    this.#restoredWaits++;
+    try {
+      while (!(await this.#checkRestored(page))) {
+        if (Date.now() >= end) {
+          if (this.#holdRestored === 2) {
+            // Test-only: the next call that waits gets the commit.
+            this.#holdRestored = 1;
+          }
+          throw new ZenError(
+            "ZEN_TIMEOUT",
+            `page ${page.label}'s restored document hadn't reached zenius after ${ms} ms, so zenius couldn't tell whether its scripts ran without the guards, and ${method} didn't run. Try again in a moment, or page.goto() a URL.`,
+            { page: page.label, reason: "restored_unseen", timeout: ms }
+          );
+        }
+        await new Promise(resolve => lazy.setTimeout(resolve, 100));
+      }
+    } finally {
+      this.#restoredWaits--;
     }
   }
 
@@ -2694,6 +2914,27 @@ class Service {
         // The method's own resolvePage says what's wrong.
         return null;
       }
+    }
+    if (this.#restoredUnseen.has(page)) {
+      // A restored document the rebuild didn't see: whether it's one from
+      // before the task set comes first (#checkRestored), waited for while it
+      // hasn't reached the parent, then this gate. A call that replaces the
+      // document or gives it up doesn't wait for one still to come (nor, in
+      // tests, one the hold keeps away): one that comes meanwhile was the
+      // agent's to replace, so its check settles it, as this gate settles
+      // one for these methods.
+      const wg = tab?.linkedBrowser?.browsingContext?.currentWindowGlobal;
+      if (REPLACING_METHODS.has(method) && (!wg || wg.isInitialDocument || this.#holdRestored)) {
+        this.#restoredUnseen.get(page).replaced = true;
+        if (this.#holdRestored === 3) {
+          // Test-only: the commit comes as the call goes on, and its check
+          // before the call's own load.
+          this.#holdRestored = 0;
+          return this.#checkRestored(page).then(() => null);
+        }
+        return null;
+      }
+      return this.#untilRestoredChecked(page, params, method).then(() => this.#beforeStartGate(params, method, page, this.pages.tabFor(page)));
     }
     const running = this.#beforeStartRuns.get(page);
     if (running) {
@@ -2838,6 +3079,16 @@ class Service {
    * @returns {null|Promise<string[]>}
    */
   leaveTouchedBeforeStart(rec) {
+    const unseen = this.pages.list(rec.id).filter(page => this.#restoredUnseen.has(page));
+    if (unseen.length) {
+      // Restored documents the rebuild didn't see are asked first, each
+      // waited for (#untilRestoredChecked): a finish never closes a page
+      // before its answer, and fails if one doesn't come.
+      return Promise.all(unseen.map(page => this.#untilRestoredChecked(page, {}, "spaces.finish"))).then(() => {
+        const pages = this.pages.list(rec.id).filter(page => this.#beforeStart.has(page));
+        return pages.length ? this.#leaveTouched(rec, pages) : [];
+      });
+    }
     const pages = this.pages.list(rec.id).filter(page => this.#beforeStart.has(page));
     return pages.length ? this.#leaveTouched(rec, pages) : null;
   }
@@ -2896,6 +3147,7 @@ class Service {
       const page = this.pages.forTab(tab);
       if (page) {
         this.#beforeStart.delete(page);
+        this.#restoredUnseen.delete(page);
       }
     }
     this.publishAgentBrowsers();

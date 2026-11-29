@@ -32,7 +32,7 @@ export class ZeniusChild extends JSWindowActorChild {
       return;
     }
     if (isAgentTaskPage(this.browsingContext)) {
-      guard("page guards", () => lazy.installPageGuards(this));
+      guard("page guards", () => lazy.installPageGuards(this, true));
       // The sign-in rules: is this document a sign-in page? Asked now,
       // while its URL is still its load's, and for the document an initial
       // about:blank's window is reused for.

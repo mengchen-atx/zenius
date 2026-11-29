@@ -21,6 +21,8 @@ ChromeUtils.defineESModuleGetters(lazy, {
 
 /** Documents that have the page guards, so each gets them once. */
 const guarded = new WeakSet();
+/** Those of them that got the guards at their own DOMWindowCreated, before any of their scripts ran. */
+const guardedAtCreation = new WeakSet();
 
 /**
  * window.open() with size or position features opens a new top-level window,
@@ -42,15 +44,19 @@ const guarded = new WeakSet();
  * after this and every other page-side guard (adoptIntoWorlds).
  *
  * @param {JSWindowActorChild} actor
+ * @param {boolean} [atCreation] called at the document's own DOMWindowCreated
  * @returns {boolean} whether the guards went in now
  */
-export function installPageGuards(actor) {
+export function installPageGuards(actor, atCreation = false) {
   const win = actor.contentWindow;
   const doc = actor.document;
   if (!win || !doc || guarded.has(doc)) {
     return false;
   }
   guarded.add(doc);
+  if (atCreation) {
+    guardedAtCreation.add(doc);
+  }
   // The observe layer's refusals: fullscreen, pointer lock, wake lock, speech, share.
   try {
     installRefusalGuards(actor);
@@ -87,6 +93,16 @@ export function installPageGuards(actor) {
 /** guards#installed: does this frame's document have the page guards? (tests) */
 export function installed(actor) {
   return !!actor.document && guarded.has(actor.document);
+}
+
+/**
+ * guards#fromStart: did this frame's document get the page guards at its
+ * own DOMWindowCreated, before any of its scripts ran? One that got them
+ * later, or not at all, ran its first script with none (service
+ * #checkRestored).
+ */
+export function fromStart(actor) {
+  return !!actor.document && guardedAtCreation.has(actor.document);
 }
 
 /** Inputs that show their value attribute until someone changes them, cleaned up for their type. */

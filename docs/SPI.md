@@ -1126,8 +1126,36 @@ the start too (below): the one that comes back loads with the guards.
 **Documents from before the start (built).** The rebuild notes a page
 whose top document Zen loaded before zenius started (a tab a window showed
 at the quit; `#noteBeforeStart`). One whose load hasn't put its document
-in yet gets it after the publish, with the guards: only its top request
-went out before (a held secret step's caches clear all the same). The agent's first call on it settles it
+in yet mostly gets it after the publish, with the guards: only its top request
+went out before (a held secret step's caches clear all the same). But its
+content process can make the document before the publish reaches it, and
+the commit reach the parent only after the rebuild looked, which a busy
+parent makes likelier. So each loaded task page the rebuild saw no document
+in is asked, once one is there, whether its guards came at its own
+DOMWindowCreated (`guards#fromStart`, `#checkRestored`). One whose didn't,
+or that doesn't answer, is a document from before the start too: it gets
+its guards then, and the gate below. The agent's first call on such a page,
+a hand-off of it, and a finish that would close it ask first themselves,
+and wait while its document hasn't reached the parent, since the restored
+one may run already with its commit on the way. They poll up to the call's
+timeout (10 s if it names none). A wait that runs out fails the call with
+`ZEN_TIMEOUT`, `data.reason: "restored_unseen"`, and nothing of it runs.
+`page.goto`, `pages.close` and `pages.release` don't wait for a document
+still to come. One that comes meanwhile was the agent's to replace, so its
+check settles it, as the gate below settles one for those methods: the
+agent's next call doesn't take the agent's own load for a navigation, and
+Back to that document still meets the gate. An answer counts only for the
+document still there. A check that finds a document guarded from its start
+empties the tab's back-forward cache: an unseen restored one, replaced
+between two looks by the agent's load or the page's own, could sit there,
+and Back would bring it back with no guards and no gate. The test-only
+`zenius.test.rebuildBeforeCommit` makes one start's rebuild look as if the
+commits hadn't come, and `zenius.test.holdRestoredUntilCall` keeps them
+away, from the checks and the replacing methods' skip alike: until a call
+waits (1), until a wait has run out and the next call waits (2), or until
+a replacing method goes on, whose check then runs before its load (3)
+(tests/core/restart.test.mjs). The agent's first call on a page
+from before the start settles it
 (`#beforeStartGate`). That's the dispatcher's first page gate once the tab
 is loaded, and the only gate of a method that names a page but runs no
 page gate (a frame's, `pages.close`).
