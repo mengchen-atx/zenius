@@ -1029,6 +1029,26 @@ async function pointStage(el, { action, position, hitTest, requireEnabled, stabi
   return r.point;
 }
 
+/**
+ * A drag's check right before its press, after untilFree held it: the
+ * source still there and not covered at its point. The press may have waited
+ * for the pointer to settle (content/capture.sys.mjs), and the page had that
+ * time to lay something over the point, as a click's target is checked
+ * after its wait (assertClickTarget).
+ */
+function assertPressTarget(el, point, force, action, end) {
+  if (!el?.isConnected) {
+    throw transient(`${action} failed: element is not connected`);
+  }
+  if (!force) {
+    const interceptor = A.interceptingElementAtPoint(el, point);
+    if (interceptor) {
+      const c = A.coveredAt(el, point, interceptor, end);
+      throw transient(`${action} failed: ${c.text}`, c.data);
+    }
+  }
+}
+
 /** Click's check right before each press: connected, enabled, not covered. */
 function assertClickTarget(el, point, force) {
   if (!el.isConnected) {
@@ -1484,6 +1504,12 @@ async function dragPhase(actor, args, call) {
     pointerEvent(win, "mousemove", a.x, a.y, { buttons: 0, mods: args.mods, call });
     await I.sleep(INPUT_EVENT_DELAY_MS);
     await C.untilFree(win, args.deadline, "press");
+    try {
+      assertPressTarget(p.src, a, args.options?.force === true, "page.dragAndDrop", "source");
+    } catch (e) {
+      dragPending.delete(actor.contentWindow);
+      throw e;
+    }
     pointerEvent(win, "mousedown", a.x, a.y, { button, buttons: mask, clickCount: 1, mods: args.mods, call });
     await I.sleep(INPUT_EVENT_DELAY_MS);
     return {};
@@ -1540,6 +1566,7 @@ async function dragIn(actor, args, call) {
   pointerEvent(win, "mousemove", a.x, a.y, { buttons: 0, mods: args.mods, call });
   await I.sleep(INPUT_EVENT_DELAY_MS);
   await C.untilFree(win, args.deadline, "press");
+  assertPressTarget(src.el, a, o.force === true, "page.dragAndDrop", "source");
   pointerEvent(win, "mousedown", a.x, a.y, { button, buttons: mask, clickCount: 1, mods: args.mods, call });
   await I.sleep(INPUT_EVENT_DELAY_MS);
   pointerEvent(win, "mousemove", b.x, b.y, { button, buttons: mask, mods: args.mods, call });
@@ -1559,6 +1586,9 @@ async function dragIn(actor, args, call) {
 // top:mousemove, frame:mouseup. The press then ends out of the page's sight
 // in its own frame (dragDone): Gecko there needs its release. A draggable
 // source starts no HTML drag: the moves after the press aren't Gecko's.
+
+/** The source dragAim found in a frame (by its window), for dragPress's check: {el, point}. */
+const dragAimed = new WeakMap();
 
 /** dragAndDrop between frames: one end, found and staged in this frame. */
 export async function dragAim(actor, args) {
@@ -1585,6 +1615,9 @@ export async function dragAim(actor, args) {
       counters: {},
     });
     atPoint(r.el.ownerDocument.defaultView, point, "page.dragAndDrop");
+    if (source) {
+      dragAimed.set(actor.contentWindow, { el: r.el, point });
+    }
     // `top`: as this process's top window sees it (the parent adds the rest).
     return { point, top: topPoint(r.el, point) };
   });
@@ -1600,6 +1633,14 @@ export async function dragPress(actor, args) {
     pointerEvent(win, "mousemove", a.x, a.y, { buttons: 0, mods, call });
     await I.sleep(INPUT_EVENT_DELAY_MS);
     await C.untilFree(win, args.deadline, "press");
+    // The source dragAim staged here, checked at the point it staged: a
+    // document that replaced it since has none, and isn't pressed.
+    const aimed = dragAimed.get(win);
+    if (!aimed || aimed.point.x !== a.x || aimed.point.y !== a.y) {
+      throw transient("page.dragAndDrop failed: element is not connected");
+    }
+    assertPressTarget(aimed.el, a, args.options?.force === true, "page.dragAndDrop", "source");
+    dragAimed.delete(win);
     pointerEvent(win, "mousedown", a.x, a.y, { button, buttons: mask, clickCount: 1, mods, call });
     await I.sleep(INPUT_EVENT_DELAY_MS);
     stopAtDialog(win);
@@ -1936,16 +1977,17 @@ async function verifyFill(el, before, value, clearFirst) {
   return last;
 }
 
-/** Ego's one pointer activation for editors that ignored the text. */
-async function activateEditor(el, args) {
-  const point = await pointStage(el, {
-    action: "page.fill",
-    hitTest: true,
-    stability: "recompute",
-    requireEnabled: false,
-    deadline: args.deadline,
-    counters: args.counters,
-  });
+/**
+ * The editor click's checks: the editor takes the click at `point`, no
+ * button or link would, and (with `enabled`) it's enabled. Made before the
+ * pointer goes there, and all of them again right before the press, which
+ * may have waited for the pointer to settle meanwhile
+ * (content/capture.sys.mjs).
+ */
+function assertEditorClick(el, point, { enabled = true } = {}) {
+  if (!el.isConnected) {
+    throw transient("page.fill failed: element is not connected");
+  }
   const interceptor = A.interceptingElementAtPoint(el, point);
   if (interceptor) {
     const c = A.coveredAt(el, point, interceptor);
@@ -1960,12 +2002,29 @@ async function activateEditor(el, args) {
       );
     }
   }
+  if (enabled && A.isActionTargetDisabled(el)) {
+    throw transient("page.fill failed: element is disabled");
+  }
+}
+
+/** Ego's one pointer activation for editors that ignored the text. */
+async function activateEditor(el, args) {
+  const point = await pointStage(el, {
+    action: "page.fill",
+    hitTest: true,
+    stability: "recompute",
+    requireEnabled: false,
+    deadline: args.deadline,
+    counters: args.counters,
+  });
+  assertEditorClick(el, point, { enabled: false });
   const win = el.ownerDocument.defaultView;
   pointerEvent(win, "mousemove", point.x, point.y, { buttons: 0, call: args.call });
   if (A.isActionTargetDisabled(el)) {
     throw transient("page.fill failed: element is disabled");
   }
   await C.untilFree(win, args.deadline, "press");
+  assertEditorClick(el, point);
   pointerEvent(win, "mousedown", point.x, point.y, { button: "left", buttons: 1, clickCount: 1, call: args.call });
   await C.untilFree(win, args.deadline, "release");
   pointerEvent(win, "mouseup", point.x, point.y, { button: "left", buttons: 0, clickCount: 1, call: args.call });
@@ -2188,6 +2247,19 @@ export async function mouse(actor, { steps, captureBcId, guardChooser, deadline 
               break;
             case "down":
             case "up":
+              if (s.t === "down" && !C.pointerIn(win)) {
+                // A press with no move into this document since it loaded:
+                // the pointer comes in first, where it presses, and the
+                // press waits for it to settle (content/capture.sys.mjs).
+                await rawStep(win, "move", until, () =>
+                  pointerEvent(win, "mousemove", s.x, s.y, {
+                    button: "left",
+                    buttons: heldButtons.get(I.processTopWindow(win)) ?? 0,
+                    mods: s.mods,
+                    call,
+                  })
+                );
+              }
               await rawStep(win, s.t === "down" ? "press" : "release", until, () =>
                 pointerEvent(win, s.t === "down" ? "mousedown" : "mouseup", s.x, s.y, {
                   button: s.button,

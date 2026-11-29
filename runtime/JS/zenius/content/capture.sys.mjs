@@ -38,6 +38,7 @@
 // it takes. It never commits or cancels the user's word.
 
 import { ZenError } from "chrome://userscripts/content/zenius/modules/errors.sys.mjs";
+import { isAgentDriven } from "chrome://userscripts/content/zenius/content/taskset.sys.mjs";
 import { disarmTyping, receiveReplay, setArmedRoots, setZeniusInputTest, syncTypingRoot } from "chrome://userscripts/content/zenius/content/typing.sys.mjs";
 import { installContentPicker, uninstallContentPicker } from "chrome://userscripts/content/zenius/content/filepicker.sys.mjs";
 
@@ -86,7 +87,7 @@ let dispatching = null;
  */
 export function dispatchIn(win, send, mode = null) {
   const outer = dispatching;
-  const d = (dispatching = { root: win.docShell?.chromeEventHandler ?? null, taken: false, mode });
+  const d = (dispatching = { root: win.docShell?.chromeEventHandler ?? null, doc: win.document, taken: false, mode });
   try {
     send();
   } finally {
@@ -269,6 +270,57 @@ let userMoveStale = false;
 /** Hiding the rest of the user's move, until this task ends. */
 let hidingUserMove = false;
 
+// ---------------------------------------------------------------- the settle
+
+/**
+ * How long a press waits after zenius's pointer came into its document. A
+ * person's pointer comes to rest before it presses, and some pages reject
+ * a press that comes sooner: issue #4's rejects one under 700 ms after the
+ * pointer came in (400 ms if it lands more than 64 px from there), and a
+ * rejected press there disarms the button it hit. Without the wait, a
+ * first click came 2 ms after the pointer. 50 ms over: event times clamped
+ * to 100 ms still read 700 or more apart.
+ */
+export const SETTLE_MS = 750;
+
+/**
+ * Process-top window → when (ChromeUtils.now()) zenius's pointer last came
+ * into a document of that tab, which then heard a pointerover from nowhere
+ * or from a frame: its first event in the tab, one in a document that
+ * replaced the last, and a crossing of a frame's edge. The latest entry is
+ * into the document the pointer is in, where a press goes.
+ */
+let entered = new WeakMap();
+
+/** Did zenius's last event in `win`'s tab go to `win`'s document, so its pointer is in there? */
+export function pointerIn(win) {
+  return lastMoves.get(processTop(win))?.doc.deref() === win.document;
+}
+
+/** How long a press in `win`'s tab still waits for zenius's pointer to settle, in ms. */
+export function settleLeft(win) {
+  const at = entered.get(processTop(win));
+  return at === undefined ? 0 : SETTLE_MS - (ChromeUtils.now() - at);
+}
+
+/**
+ * zenius's pointerover, which the page hears: one that brings the pointer
+ * into a frame's document in this process, from a point the dispatch's own
+ * document gave it, or back into a document from a frame. dispatchPointer
+ * sees every other entry from where it dispatches.
+ */
+function noteFrameEntry(e) {
+  const win = windowOf(e);
+  if (!win) {
+    return;
+  }
+  const from = e.relatedTarget;
+  const fromFrame = !!from && (from.localName === "iframe" || from.localName === "frame");
+  if (fromFrame || (from === null && win.document !== dispatching.doc)) {
+    entered.set(processTop(win), ChromeUtils.now());
+  }
+}
+
 /**
  * Dispatch zenius's mouse event at (x, y) in `win`. A move counts from
  * zenius's own last point in that tab.
@@ -283,6 +335,9 @@ let hidingUserMove = false;
  */
 export function dispatchPointer(win, type, x, y, send) {
   const top = processTop(win);
+  // The document zenius's last event in this tab went to: a pointer that
+  // moves from it into another document comes into that one.
+  const from = lastMoves.get(top)?.doc.deref() ?? null;
   // A release goes where the press left the pointer, which never parked.
   if (type !== "mouseup" && lastMover !== top && (type === "mousemove" || !presses.has(top))) {
     // First a move at zenius's last point in this tab, which sets the
@@ -309,6 +364,14 @@ export function dispatchPointer(win, type, x, y, send) {
     }
   }
   const sent = dispatchIn(win, () => send(win, type, x, y));
+  if (sent && win.document !== from) {
+    // The pointer came into this document now: in a tab's first event, in a
+    // document that replaced the last one, or in a frame's document from
+    // its parent's, the page hears a pointerover from nowhere or from the
+    // frame. A pointer that comes back from parking hears none, since its
+    // document is the same (park).
+    entered.set(top, ChromeUtils.now());
+  }
   lastMoves.set(top, { win: new WeakRef(win), doc: new WeakRef(win.document), x, y });
   unparked.add(top);
   if (type === "mousemove") {
@@ -600,7 +663,10 @@ export function blockedError(why, what) {
 /**
  * Wait until zenius may send a mouse button event (`what`: "press",
  * "release", "move") in `win`, until `deadline` (epoch ms). A release put
- * off in this tab goes out first.
+ * off in this tab goes out first. A press also waits out the rest of
+ * SETTLE_MS since zenius's pointer came into its document, past the
+ * deadline if need be, as a click's `delay` does. If the tab went to the
+ * user meanwhile, nothing is pressed.
  */
 export async function untilFree(win, deadline, what = "press") {
   for (;;) {
@@ -609,7 +675,19 @@ export async function untilFree(win, deadline, what = "press") {
       if (what !== "move") {
         flushDeferred(processTop(win));
       }
-      return;
+      const settle = what === "press" ? settleLeft(win) : 0;
+      if (!(settle > 0)) {
+        return;
+      }
+      await new Promise(resolve => lazy.setTimeout(resolve, settle));
+      if (!isAgentDriven(win.browsingContext)) {
+        throw new ZenError(
+          "ZEN_TASK_SPACE_USER_IN_CONTROL",
+          "the user took this page while the press waited for the agent's pointer to settle, so nothing was pressed"
+        );
+      }
+      // What blocks a press is checked again after the wait.
+      continue;
     }
     const left = deadline - Date.now();
     if (!(left > 0)) {
@@ -898,6 +976,9 @@ function guardEvent(root, e) {
     return;
   }
   if (e.isSynthesized) {
+    if (e.type === "pointerover" && dispatching?.root === root && dispatching.mode !== "park") {
+      noteFrameEntry(e);
+    }
     if (dispatching?.mode && dispatching.root === root) {
       if (dispatching.mode === "park" || MOVES.has(e.type)) {
         e.stopImmediatePropagation();

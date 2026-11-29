@@ -772,6 +772,17 @@ the dialog finishes, as the one Chromium was handling does (a `keydown`'s
 `keypress`, a press's focus change). A press left unreleased is released
 out of the page's sight, with no click.
 
+A press waits until 750 ms after the agent's pointer came into its
+document. That's the first press there of any action that presses
+(`page.click`, `page.dblclick`, `page.dragAndDrop`, `page.mouse`, and
+`page.fill` when it clicks an editor awake), and the first after the
+pointer crossed a frame's edge. A person's pointer comes to rest before it
+presses, and some pages turn away a press that comes sooner. The wait may
+run past the action's timeout, as `delay` does. If the user takes the page
+meanwhile, nothing is pressed, and the call fails with
+`ZEN_TASK_SPACE_USER_IN_CONTROL` (SPI.md, "The pointer settles before a
+press").
+
 A ref (`@21`) whose element the page took out of its document stays that
 element's. An action on it retries while the element is out, and acts once
 the page puts the same element back, as Ego's does. Still out at the

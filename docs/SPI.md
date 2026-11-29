@@ -4585,6 +4585,64 @@ zenius's mouse events carry pointer id 32767 (`AGENT_POINTER_ID`,
   and at 0 they carry the real mouse's. The guard's routing cases run with
   the pref at 0.
 
+### The pointer settles before a press
+
+A press waits until 750 ms after zenius's pointer last came into a document
+of its tab (`SETTLE_MS`, `content/capture.sys.mjs`).
+
+- **Why.** A person's pointer comes to rest before it presses, and some
+  pages turn away a press that comes sooner. The page in issue #4 takes a
+  trusted mouse `pointerover` that comes from nowhere, or from a frame,
+  while the pointer was outside, as the pointer's arrival. It rejects a
+  press under 700 ms after that, or 400 ms if the press is more than 64 px
+  away, and the rejected press disarms its button for another 700 ms.
+  zenius's first press in a document came 2 ms after the arrival. The wait
+  is 50 ms over 700, so event times clamped to 100 ms still read 700 apart.
+- **When the pointer comes in:**
+  - the tab's first event;
+  - an event in a document that replaced the last one;
+  - a crossing of a frame's edge.
+
+  `dispatchPointer` sees a move dispatched in another document than the
+  last one's. The guard sees a zenius `pointerover` that comes from a frame,
+  or lands in a frame's document from its parent's point
+  (`noteFrameEntry`). Coming back from parking isn't an entry, since the
+  page hears nothing of it.
+- **Which presses.** Every press waits in `untilFree(win, deadline,
+  "press")`:
+  - clicks and double clicks;
+  - `mouse.down` and `mouse.click`;
+  - a drag's start;
+  - the click with which `fill` wakes an editor that ignored its text;
+  - the raw step sequences, so the MCP tools too.
+
+  A `mouse.down` with no move in its document since the document loaded
+  first moves the pointer in, where it presses.
+- **The cost.** On a headless Linux dev Zen, over 12 fresh pages each, a
+  first click took a median of 799 ms, against 41 ms before. A later click
+  in the same document took 31 ms, as before. The wait runs past an
+  action's deadline if need be, as `delay` does.
+- **During the wait** no event goes out, so nothing gives user activation,
+  and the user's own input is never held. If the tab goes to the user in
+  the meantime, nothing is pressed, and the call fails with
+  `ZEN_TASK_SPACE_USER_IN_CONTROL`.
+- **After the wait** each press checks its target again, since the page had
+  the wait to lay something over the point: a click's target
+  (`assertClickTarget`), a drag's source, the source a drag between frames
+  staged in its frame (`assertPressTarget`), and the editor `fill` clicks:
+  no button or link would take the click, and it's enabled
+  (`assertEditorClick`). A failed check presses nothing, and the action
+  tries again until its timeout, as for any target that isn't ready.
+  `mouse.down` and the raw steps press at the point they're given.
+- **Grant pages wait too.** A second click already passes such a guard, so
+  skipping the wait there would protect nothing.
+- **Tests.** `tests/input/settle.test.mjs`: an arrival guard takes each kind
+  of press on a fresh page, a later click doesn't wait, a pointer that
+  crosses a frame's edge waits in the document it came into, a press still
+  waiting when the user takes the page never reaches it, and a button the
+  page lays over the point during the wait takes no press, hidden and
+  watched, from a frame too.
+
 ## Testing
 
 - `scripts/zen-dev.sh <name> start|stop|restart|log|reset` runs your own

@@ -216,7 +216,18 @@ export async function contentCall(ctx, bc, fn, args, { until = args?.deadline, m
   let target = bc;
   let callArgs = args;
   for (let hops = 0; hops < 16; hops++) {
-    const r = await unlessStuck(ctx.content(target, `actions#${fn}`, callArgs), until, target, method);
+    let r;
+    try {
+      r = await unlessStuck(ctx.content(target, `actions#${fn}`, callArgs), until, target, method);
+    } catch (e) {
+      // A press that waited for the agent's pointer to settle while the tab
+      // went to the user (content/capture.sys.mjs, untilFree): the control
+      // gate gives the error with the task's hold, as for any later call.
+      if (e?.code === "ZEN_TASK_SPACE_USER_IN_CONTROL" && e.data?.space === undefined) {
+        await ctx.gate();
+      }
+      throw e;
+    }
     if (!r?.forward) {
       return r;
     }
