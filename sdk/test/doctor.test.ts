@@ -275,6 +275,29 @@ describe("zenius doctor", () => {
     assert.equal(blind.summary, "Zen is running (pid 4242) but zenius didn't start in it");
   });
 
+  it("finds a Mac's daily Zen that runs without zenius when every process's command line together passes 1 MiB", async () => {
+    const fixture = install("darwin");
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+    mkdirSync(join(fixture.zhome, "instances"), { recursive: true });
+    writeFileSync(join(fixture.zhome, "instances", "default.json"), JSON.stringify({ instance: "default", pid: gone, socket: join(fixture.zhome, "run", "default.sock"), profileDir: fixture.profile }));
+    // A stand-in ps for doctor's own look at the processes: 30 command lines
+    // of 40 KB, as agents' and containers' can be, then the daily Zen's.
+    const list = join(fixture.home, "ps.txt");
+    const others = Array.from({ length: 30 }, (_, i) => `${1000 + i} /usr/local/bin/agent --instructions ${"x".repeat(40_000)}\n`).join("");
+    writeFileSync(list, `${others}4242 /Applications/Zen.app/Contents/MacOS/zen\n`);
+    const bin = join(fixture.home, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "ps"), `#!/bin/sh\n[ "$1" = -axo ] && exec cat '${list}'\nexit 1\n`, { mode: 0o755 });
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      const instance = byId(await doctor(fixture.options({ zenProcessFor: undefined }))).instance;
+      assert.equal(instance.summary, "Zen is running (pid 4242) but zenius didn't start in it");
+    } finally {
+      process.env.PATH = path;
+    }
+  });
+
   it("explains a config.js that a Zen update deleted, and leaves putting it back to the user", async () => {
     const fixture = install();
     rmSync(join(fixture.resources, "config.js"));

@@ -1598,7 +1598,9 @@ function which(name: string, searchPath: string | undefined): string | undefined
 function run(command: string, args: string[]): string | undefined {
   try {
     const { execFileSync } = require_("node:child_process") as typeof import("node:child_process");
-    return execFileSync(command, args, { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+    // Every process's command line together (zenProcessFor) can pass
+    // execFileSync's 1 MiB default: agents' and containers' run to tens of KB.
+    return execFileSync(command, args, { encoding: "utf8", timeout: 2000, maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "ignore"] }).trim();
   } catch {
     return undefined;
   }
