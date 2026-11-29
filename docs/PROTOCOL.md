@@ -783,6 +783,14 @@ a pending navigation, and `page.evaluate`'s budget.
 |---|---|---|
 | `page.snapshot` | `{space, page, options}` | `{text, refs?}`. `text` is the full Ego-format output, header line included; the SDK reads only `text`. `refs: [{ref, role, name, loc?, url?}]` lists the printed refs, only with `includeRefs: true` (for tests and tools). Options: Ego's `scope` (`only_within_viewport` default, `full_page`, `subtree` with `root: "@N"`), `includeActionMarks`, `includeStableLocator`, plus `interactiveOnly` and `maxResultLength` (Ego's native options: the SDK rejects them as unknown options, as Ego's public `page.snapshot` does, and protocol clients such as tools can use them) |
 
+A disabled control's line reads `disabled` after its name, followed by the
+page's own description of it when the page gives one:
+`button "Accept" disabled: "Tap or click this page to continue." [ref=12]`.
+Disabled means `disabled`, a disabled `fieldset` around it, or
+`aria-disabled="true"`. The description is `aria-describedby`'s text, else
+`aria-description`, else `title`, quoted and capped as a name is. Enabled
+controls get no description.
+
 ### Actions
 
 | Method | Params | Result |
@@ -1509,6 +1517,10 @@ ZEN_DIALOG_NOT_FOUND        ZEN_DOWNLOAD_FAILED
 - `ZEN_FILE_CHOOSER_OPENED` (the input layer): the action opened a file chooser nobody waited for; it was cancelled before any dialog showed.
 - `ZEN_FILE_CHOOSER_TIMEOUT` (the input layer): `page.waitForFileChooser` timed out.
 - `ZEN_NOT_ACTIONABLE` (the input layer) with `data.reason: "covered"`: `data.cover`, `data.position`, and `data.end` for a drag ("Actions" above).
+- `ZEN_NOT_ACTIONABLE` (the input layer) with `data.reason: "disabled"`:
+  - `data.hint` comes from zenius's state, never from the page, and the message says it in a sentence: `"emulateFocus"` where the tab has no focus and the task doesn't emulate it (`spaces.emulateFocus`), and `"handOff"` on a grant page ("Focus emulation" above).
+  - `data.description` is the page's own description of the control: `aria-describedby`'s text, else `aria-description`, else `title`. It ends the message, behind `The page's own words for it:`, on one line, with quote marks as apostrophes and at most 120 characters, and nothing of zenius's follows it.
+  - `data.reason` and the next step come from zenius's text, never from those words.
 - `ZEN_TIMEOUT` (the input layer): an action or a `page.mouse` call waited out its timeout for another tab of its process; `data.reason` is `"user_composing"` (the user is composing text there, which a press would commit), `"mouse_held_elsewhere"` (a press held there would take the event) or `"user_scrolling"` (the user is scrolling there, and the process's wheel transaction would send the wheel to their page), and `data.timeoutMs` is the timeout.
 - `ZEN_PAGE_UNRESPONSIVE` (the input layer): an action, or raw `page.mouse` or `page.keyboard` input, hasn't come back from the page 5 s past its deadline; `data.reason: "input_stuck"`, `data.prompt` (a browser prompt is open in the tab, which the agent can't see or answer), `data.mayHaveLateEffects: true`.
 - `ZEN_PATH_NOT_ALLOWED` (the SDK, the CLI): raised in the CLI before any request, never by the runtime. In the sandboxed CLI, a script's screenshot, download or fetch `saveAs` would write outside the working folder and its temporary folder (a relative path lands in the working folder), or an upload would read a file outside the working folder, the folder the script started in, its temporary folder and the install's read folder (`--read-dir`), a link to one included; `data.path`, and `data.realPath` for a link. In any CLI, when there's no working folder to use: none while `ZENIUS_HOME` isn't `~/.zenius` and holds no `config.json`, a `ZENIUS_WORKING_DIR` that isn't absolute, or one the CLI can't make.

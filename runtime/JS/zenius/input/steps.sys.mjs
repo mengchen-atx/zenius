@@ -295,6 +295,22 @@ function cut(text, max) {
   return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : text;
 }
 
+/** How much of a page's own words zenius's messages quote: about a sentence. */
+const PAGE_WORDS_MAX = 120;
+
+/**
+ * A page's own words as zenius's messages quote them, behind a label that
+ * names them the page's (issue #4: a disabled control's description in
+ * ZEN_NOT_ACTIONABLE). Cleaned as a step's name is: one line, no invisible
+ * characters, every quote mark an apostrophe so they can't close zenius's
+ * quotes, and cut at PAGE_WORDS_MAX characters. "" when nothing shows.
+ *
+ * @param {unknown} text
+ */
+export function pageWords(text) {
+  return cut(clean(text).replace(QUOTES, "'"), PAGE_WORDS_MAX);
+}
+
 /** A name, quoted, or null when nothing of it shows. */
 function quoted(text) {
   const name = cut(clean(text).replace(QUOTES, "'"), NAME_MAX);

@@ -68,6 +68,7 @@ export const TOOL_CALLS: Array<[tools: string, calls: string]> = [
   ["click, hover, drag, fill, press and select", "page.click(), page.hover(), page.dragAndDrop(), page.fill(), page.press() and page.selectOption()"],
   ["wait", "page.waitForSelector(), page.waitForURL() and page.waitForLoadState(), or with user: true task.waitForControl()"],
   ["hand_off", "task.handOff()"],
+  ["emulate_focus", "task.emulateFocus()"],
   ["evaluate", "page.evaluate()"],
   ["finish", "task.finish()"],
 ];

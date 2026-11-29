@@ -293,6 +293,53 @@ test("mcp: click, hover and drag act where you say, and a covered target's failu
   await client.ok("finish", { keep: [] });
 });
 
+// Issue #4, as an agent following the guide meets it. The invitation's
+// Accept says why it's disabled, the click's failure says to turn focus
+// emulation on, and with it on the button arms and the first click is
+// accepted, with no hand-off. Behind a client_id URL, on the sign-in
+// provider's site (a grant page), Accept stays disabled and the failure
+// says to hand off. Back at the site after the sign-in, in the same tab,
+// it's emulated again. What the user sees, its focus included, never
+// changes (I1).
+test("mcp: an invitation waiting for focus: the agent reads why, turns focus emulation on and its first click is accepted; behind a client_id URL the step is the user's, and back at the site it's emulated again", async () => {
+  const REASON = "Tap or click this page to continue.";
+  const NEXT = "Wait for it to be ready, close what covers it, or act on the element the message names; snapshot() shows the page as it is.";
+  const failure = (hint: string) =>
+    new RegExp(`^Click "Accept invitation" failed\\.\\nZEN_NOT_ACTIONABLE: .*element is disabled\\. ${escaped(hint)} The page's own words for it: "${escaped(REASON)}"\\n${escaped(NEXT)}$`);
+  const provider = context.base.replace("127.0.0.1", "localhost");
+  const view = await context.rpc.call("dev.viewState");
+  const click = () => client.call("click", { element: "Accept invitation", target: "#accept" });
+  const value = async (code: string) => JSON.parse((await client.ok("evaluate", { code })).split("\n").slice(1).join("\n"));
+  const outcome = () => value(`[${noted("accepted")} ?? 0, ${noted("turnedAway")} ?? 0]`);
+
+  await client.ok("open", { url: `${context.base}/invite`, task: unique("it mcp invite") });
+  // The button is named by its text, which the snapshot prints under it.
+  const read = await client.ok("read_page");
+  assert.match(read, new RegExp(`\\bbutton disabled: "${escaped(REASON)}" \\[ref=[^\\n]*\\n\\s*text "Accept invitation"`), read);
+  let failed = await click();
+  assert.ok(failed.isError);
+  assert.match(failed.content[0]!.text, failure("The tab has no focus: if the page waits for it, call task.emulateFocus() and try again."));
+  assert.match(await client.ok("emulate_focus"), /^Turn on focus emulation\nFocus emulation is on/);
+  assert.match(await click().then((r) => r.content[0]!.text), /^Click "Accept invitation"\nDone\./);
+  assert.deepEqual(await outcome(), [1, 0], "the first click is accepted");
+  assert.deepEqual(await context.rpc.call("dev.viewState"), view);
+
+  // The same page as an authorization request's, on the provider's site:
+  // emulation is still on, and the page keeps the real answer.
+  await client.ok("goto", { url: `${provider}/invite?client_id=app` });
+  failed = await click();
+  assert.ok(failed.isError);
+  assert.match(failed.content[0]!.text, failure("This page asks the user to grant access, so the step is theirs: hand it to them with task.handOff()."));
+  assert.deepEqual(await outcome(), [0, 0]);
+  // The provider's next page, then back at the site.
+  await client.ok("goto", { url: `${provider}/two` });
+  await client.ok("goto", { url: `${context.base}/invite` });
+  assert.match(await click().then((r) => r.content[0]!.text), /^Click "Accept invitation"\nDone\./);
+  assert.deepEqual(await outcome(), [1, 0], "emulated again: the first click is accepted");
+  assert.deepEqual(await context.rpc.call("dev.viewState"), view);
+  await client.ok("finish", { keep: [] });
+});
+
 test("mcp: a failure comes back readable, from the error guide, and the server goes on", async () => {
   const blocked = await client.call("open", { url: "file:///etc/passwd" });
   assert.ok(blocked.isError);

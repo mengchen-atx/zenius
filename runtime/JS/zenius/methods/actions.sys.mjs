@@ -14,6 +14,7 @@
 // has the input mechanisms, and why each.
 
 import { ZenError } from "chrome://userscripts/content/zenius/modules/errors.sys.mjs";
+import { pageWords } from "chrome://userscripts/content/zenius/input/steps.sys.mjs";
 import {
   isModifier,
   keyDefinition,
@@ -673,6 +674,41 @@ function openMiddleClickedLinks(rp, r) {
   }
 }
 
+/** zenius's hint for a disabled control, chosen by its state (content's focusHint), never by the page's words. */
+const DISABLED_HINTS = {
+  emulateFocus: "The tab has no focus: if the page waits for it, call task.emulateFocus() and try again.",
+  handOff: "This page asks the user to grant access, so the step is theirs: hand it to them with task.handOff().",
+};
+/** The label before a page's own words, which end zenius's message when it quotes them. */
+const PAGE_WORDS_LABEL = "The page's own words for it:";
+
+/**
+ * An action's error at its deadline: `<what> timed out after <n>ms: <last
+ * error>`. For a disabled control, zenius's hint from its state follows
+ * (data.hint), then the page's description, cleaned as a step's name and
+ * quoted last behind a label that names it the page's (data.description), so
+ * nothing of zenius's follows it. data.reason came from zenius's own text in
+ * content, before any of the page's words.
+ *
+ * @param {string} what  the call, as the message starts
+ * @param {ZenError} e  the last transient failure
+ */
+function timedOutError(what, e, elapsedMs, timeoutMs) {
+  const { pageDescription, focusHint, ...data } = e.data ?? {};
+  let message = `${what} timed out after ${elapsedMs}ms: ${e.message}`;
+  const hint = typeof focusHint === "string" && Object.hasOwn(DISABLED_HINTS, focusHint) ? DISABLED_HINTS[focusHint] : null;
+  if (hint) {
+    message += `. ${hint}`;
+    data.hint = focusHint;
+  }
+  const words = pageWords(pageDescription);
+  if (words) {
+    message += `${hint ? "" : "."} ${PAGE_WORDS_LABEL} "${words}"`;
+    data.description = words;
+  }
+  return new ZenError(e.code, message, { ...data, transient: undefined, timeoutMs });
+}
+
 /**
  * Ego's element-action runner: retry transient failures every 50 ms until
  * the deadline, fail fast when nothing matches on an idle page, then report
@@ -750,11 +786,7 @@ async function runElementAction(ctx, params, method, extra = {}) {
             }
           }
           if (now >= base.deadline) {
-            throw new ZenError(e.code, `${method} timed out after ${now - start}ms: ${e.message}`, {
-              ...e.data,
-              transient: undefined,
-              timeoutMs: timeout,
-            });
+            throw timedOutError(method, e, now - start, timeout);
           }
           await sleep(Math.min(RETRY_INTERVAL_MS, base.deadline - now));
         }
@@ -1260,11 +1292,7 @@ async function mouse(ctx, params) {
     }
     st.x = before.x;
     st.y = before.y;
-    throw new ZenError(e.code, `page.mouse.${params.action} timed out after ${Date.now() - start}ms: ${e.message}`, {
-      ...e.data,
-      transient: undefined,
-      timeoutMs: DEFAULT_ACTION_TIMEOUT_MS,
-    });
+    throw timedOutError(`page.mouse.${params.action}`, e, Date.now() - start, DEFAULT_ACTION_TIMEOUT_MS);
   }
 }
 
@@ -1694,11 +1722,7 @@ export const methods = {
           }
           const now = Date.now();
           if (now >= deadline) {
-            throw new ZenError(e.code, `page.dragAndDrop timed out after ${now - start}ms: ${e.message}`, {
-              ...e.data,
-              transient: undefined,
-              timeoutMs: timeout,
-            });
+            throw timedOutError("page.dragAndDrop", e, now - start, timeout);
           }
           await sleep(Math.min(RETRY_INTERVAL_MS, deadline - now));
         }

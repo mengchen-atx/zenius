@@ -75,6 +75,8 @@ function normalize(text) {
     .map(line =>
       line
         .replace(/\bref=\d+/, "ref")
+        // zenius marks a disabled control, with the page's description of it; Ego doesn't.
+        .replace(/ disabled(?:: ".*")?(?= \[ref)/, "")
         // Gecko and Chromium lay text out a little differently, so page heights differ.
         .replace(/^(\[more content [a-z ]+ the viewport: )scrollY=\d+, viewport \d+ \/ page \d+ px/, "$1scrollY=…, viewport … / page … px")
         // Ego cuts long text mid-character; compare the start only.

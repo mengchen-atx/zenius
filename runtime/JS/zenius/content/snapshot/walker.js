@@ -1047,6 +1047,14 @@
       kids.splice(0, 1, ...kids[0].kids);
     }
     let line = name ? `${printed} ${quoted(name)}` : printed;
+    // A disabled control says so, with the page's own description of it
+    // (aria-describedby's text, aria-description or title), so the agent
+    // can tell why it takes no input. Enabled controls get no description:
+    // it would only grow the snapshot.
+    if (ref && aria.getAriaDisabled(el)) {
+      const description = cleanText(aria.getElementAccessibleDescription(el, false)?.text);
+      line += description ? ` disabled: ${quoted(description)}` : " disabled";
+    }
     let url = null;
     if (tag === "a" && ns === HTML_NS && hasAttribute.call(el, "href")) {
       try {

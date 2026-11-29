@@ -6,6 +6,14 @@
 // same element passes or fails, with the same message, on both browsers.
 // Everything takes elements as chrome sees them (Xrays).
 
+const lazy = {};
+ChromeUtils.defineESModuleGetters(lazy, {
+  focusHintFor: "chrome://userscripts/content/zenius/content/focus.sys.mjs",
+});
+
+/** How much of a page's description of a disabled control goes to the parent, which cuts it again. */
+const PAGE_DESCRIPTION_MAX = 1000;
+
 // ---------------------------------------------------------------- composed tree
 
 /** Slotted nodes go to their slot, shadow children to their host. */
@@ -152,6 +160,50 @@ function hasInheritedAriaDisabled(element) {
 /** Native disabled (the element or a composed ancestor), or inherited aria-disabled. */
 export function isActionTargetDisabled(element) {
   return isNativelyDisabledForAction(element) || hasInheritedAriaDisabled(element);
+}
+
+/**
+ * The page's own description of a control: aria-describedby's text, else
+ * aria-description, else title, as the snapshot shows it for a disabled one.
+ */
+function pageDescriptionOf(element) {
+  const ids = String(element?.getAttribute?.("aria-describedby") ?? "").trim().split(/\s+/).filter(Boolean);
+  if (ids.length) {
+    const root = element.getRootNode?.();
+    const byId = id => root?.getElementById?.(id) ?? element.ownerDocument?.getElementById(id) ?? null;
+    const text = ids.map(id => byId(id)?.textContent ?? "").join(" ").trim();
+    if (text) {
+      return text;
+    }
+  }
+  for (const name of ["aria-description", "title"]) {
+    const value = String(element?.getAttribute?.(name) ?? "").trim();
+    if (value) {
+      return value;
+    }
+  }
+  return "";
+}
+
+/**
+ * ZEN_NOT_ACTIONABLE's data for a disabled control (issue #4), which the
+ * parent turns into its message's end: the page's description as it is
+ * (pageDescription), cleaned and quoted last there, and the hint from
+ * zenius's state (focusHint). Code reads neither as zenius's text.
+ */
+export function disabledData(element) {
+  const data = {};
+  try {
+    const description = pageDescriptionOf(element);
+    if (description) {
+      data.pageDescription = description.slice(0, PAGE_DESCRIPTION_MAX);
+    }
+  } catch {}
+  const hint = lazy.focusHintFor(element?.ownerDocument?.defaultView);
+  if (hint) {
+    data.focusHint = hint;
+  }
+  return data;
 }
 
 // ---------------------------------------------------------------- points and scrolling
@@ -438,7 +490,7 @@ export function actionabilityBlocker(el, level, spot) {
     return { text: "element has visibility: hidden" };
   }
   if ((level === "enabled" || level === "pointer-enabled") && isActionTargetDisabled(el)) {
-    return { text: "element is disabled" };
+    return { text: "element is disabled", data: disabledData(el) };
   }
   if (level === "pointer" || level === "pointer-enabled") {
     const point = spot?.position ? positionPoint(el, spot.position) : actionPointForElement(el);

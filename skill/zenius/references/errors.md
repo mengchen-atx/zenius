@@ -11,6 +11,7 @@ The next steps name a script's calls. The MCP tools make the same ones:
 - click, hover, drag, fill, press and select: page.click(), page.hover(), page.dragAndDrop(), page.fill(), page.press() and page.selectOption()
 - wait: page.waitForSelector(), page.waitForURL() and page.waitForLoadState(), or with user: true task.waitForControl()
 - hand_off: task.handOff()
+- emulate_focus: task.emulateFocus()
 - evaluate: page.evaluate()
 - finish: task.finish()
 
@@ -176,7 +177,7 @@ Next: Make the target unique: a ref from snapshot(), a role with its name, or nt
 
 ### ZEN_NOT_ACTIONABLE
 
-The element can't take the action: it's hidden, disabled, covered or not editable (data.reason).
+The element can't take the action: it's hidden, disabled, covered or not editable (data.reason). A disabled one's error may add zenius's hint (data.hint) and, last, the page's own words for it (data.description).
 
 Next: Wait for it to be ready, close what covers it, or act on the element the message names; snapshot() shows the page as it is.
 

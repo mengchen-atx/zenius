@@ -184,4 +184,51 @@ export const FIXTURE_PAGES: Record<string, string> = {
   document.body.insertAdjacentHTML("beforeend", '<button id="in-frame">inside the frame</button>');
 }, 300);</script>`,
   ),
+
+  // Issue #4's invitation, with both its guards. Accept stays disabled, and
+  // says why, until its tab has had focus for 700 ms (a blur, or the page
+  // going hidden, starts that over). A press under 700 ms after the pointer
+  // came into the page (400 ms if it's far from where it came in) is turned
+  // away, and disarms the button for another 700 ms.
+  "/invite": page(
+    "sdk invite",
+    `<p>You're invited to join the team.</p>
+<button id="accept" disabled aria-describedby="why">Accept invitation</button>
+<p id="why">Tap or click this page to continue.</p>
+<script>
+const accept = document.getElementById("accept");
+let timer = null;
+let arrival = null;
+let outside = !document.documentElement.matches(":hover");
+let turnedAway = false;
+const arm = () => {
+  clearTimeout(timer);
+  accept.disabled = true;
+  timer = setTimeout(() => (accept.disabled = false), 700);
+};
+const reset = () => {
+  clearTimeout(timer);
+  accept.disabled = true;
+};
+if (document.hasFocus()) arm();
+addEventListener("focus", (e) => e.target === window && arm(), true);
+addEventListener("blur", (e) => e.target === window && reset(), true);
+document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && reset());
+addEventListener("pointerover", (e) => {
+  if (e.isTrusted && e.pointerType === "mouse" && outside && e.relatedTarget === null) arrival = e;
+  outside = false;
+}, true);
+addEventListener("pointerout", (e) => (outside = e.relatedTarget === null), true);
+addEventListener("pointerdown", (e) => {
+  if (!e.isTrusted || e.target !== accept) return;
+  const since = arrival ? e.timeStamp - arrival.timeStamp : null;
+  const far = arrival ? Math.hypot(e.clientX - arrival.clientX, e.clientY - arrival.clientY) > 64 : false;
+  turnedAway = since !== null && since < (far ? 400 : 700);
+  if (!turnedAway) return;
+  note("turnedAway", (n) => (n || 0) + 1);
+  arm();
+}, true);
+accept.addEventListener("click", () => turnedAway || note("accepted", (n) => (n || 0) + 1));
+</script>`,
+  ),
 };

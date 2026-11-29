@@ -175,7 +175,7 @@ export const CODE_GUIDE: Record<string, CodeGuide> = {
     next: "Make the target unique: a ref from snapshot(), a role with its name, or nth.",
   },
   ZEN_NOT_ACTIONABLE: {
-    what: "The element can't take the action: it's hidden, disabled, covered or not editable (data.reason).",
+    what: "The element can't take the action: it's hidden, disabled, covered or not editable (data.reason). A disabled one's error may add zenius's hint (data.hint) and, last, the page's own words for it (data.description).",
     next: "Wait for it to be ready, close what covers it, or act on the element the message names; snapshot() shows the page as it is.",
   },
   ZEN_DIALOG_NOT_FOUND: {
@@ -513,11 +513,28 @@ export const REFUSAL_GUIDE: Record<string, RefusalGuide> = {
   },
 };
 
+/** The label before a page's own words, which end the runtime's message when it quotes them (data.description). */
+const PAGE_WORDS_LABEL = "The page's own words for it:";
+
+/**
+ * The message without the page's own words that end it (ZEN_NOT_ACTIONABLE
+ * on a disabled control quotes its description last, as data.description
+ * too): the next step is picked or dropped by zenius's text alone, so the
+ * page can't word its way into or out of one.
+ */
+export function zeniusText(message: string, data?: Record<string, unknown>): string {
+  const words = data?.description;
+  if (typeof words !== "string" || !words) return message;
+  const tail = ` ${PAGE_WORDS_LABEL} "${words}"`;
+  return message.endsWith(tail) ? message.slice(0, -tail.length) : message;
+}
+
 /**
  * The next step to add to an error's message, or undefined when it has
  * none or the message already says what to do.
  */
-export function nextStep(code: string, message: string, data?: Record<string, unknown>): string | undefined {
+export function nextStep(code: string, fullMessage: string, data?: Record<string, unknown>): string | undefined {
+  const message = zeniusText(fullMessage, data);
   const guide = CODE_GUIDE[code];
   if (!guide) return undefined;
   // Unlike the hard stops, the wait after the user's input ends by itself.

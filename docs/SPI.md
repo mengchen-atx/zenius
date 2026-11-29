@@ -4711,6 +4711,43 @@ the tab.
   challenge hosts, and nothing left after the task (the switcher's original
   back, the key empty).
 
+## Why a control is disabled
+
+The agent sees that a control is disabled, and why, in the snapshot and in
+the error (issue #4), without the page's words ever reading as zenius's.
+
+- **The snapshot** (`content/snapshot/walker.js`): a ref'd control that
+  `aria.getAriaDisabled` calls disabled (its own `disabled`, a disabled
+  `fieldset` or `optgroup`, an inherited `aria-disabled="true"`) prints
+  `disabled` after its name. It prints `disabled: "<description>"` when
+  `getElementAccessibleDescription` finds one (`aria-describedby`'s text,
+  `aria-description`, `title`), through `cleanText` and `quoted` as a name.
+- **The error.** Every disabled path in content attaches `disabledData(el)`:
+  `actionability.sys.mjs`'s blocker, and `actions.sys.mjs`'s click, fill
+  and selectOption checks. It holds the page's description as it is
+  (`pageDescription`, at most 1,000 characters) and `focusHint` from
+  `content/focus.sys.mjs`'s `focusHintFor`. That's `"handOff"` on a grant
+  page, `"emulateFocus"` where the tab's switch is off and the document has
+  no focus, and none in a challenge frame or a frame whose top document is
+  elsewhere. `reasonOf` has read zenius's own text by then. At the
+  deadline, `methods/actions.sys.mjs`'s `timedOutError` adds the hint's
+  sentence (`data.hint`). Then, last, it adds the description behind
+  `The page's own words for it:` (`data.description`), cleaned by
+  `steps.sys.mjs`'s `pageWords`: one line, no invisible characters, quote
+  marks as apostrophes, 120 characters.
+- **The SDK** picks the next step from the message without that end
+  (`error-guide.ts`'s `zeniusText`), so the page's words can neither drop
+  one nor add one. Step lines show only the error's code.
+- **Tests.** `tests/observe/reasons.test.mjs`: the marks, the hint by state,
+  the step line, and the words with a line break, U+2028, bidi and
+  zero-width characters, quotes, zenius's own blocker words and 300
+  characters. `sdk/test/errors.test.ts`: the next step.
+  `sdk/test/integration/mcp.it.ts`: the issue's flow through the MCP tools,
+  on an invitation with both its guards (the snapshot's reason, the hint,
+  emulation and a first click accepted; the hand-off hint behind a
+  `client_id` URL; emulated again back at the site; the user's view
+  unchanged).
+
 ## Testing
 
 - `scripts/zen-dev.sh <name> start|stop|restart|log|reset` runs your own

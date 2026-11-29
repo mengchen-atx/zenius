@@ -8,9 +8,9 @@ date: "2026-11-20"
 # zenius
 
 `help()` and `help("page.click")` print the signatures and uncommon options of
-the APIs below by themselves; don't wrap them in `console.log`. `help("errors")`
-lists every error code and refused kind, with what to do next. `zenius docs`
-prints zenius's docs on its errors, URLs, files and limits.
+the APIs below; don't wrap them in `console.log`. `help("errors")` lists every
+error code and refused kind, with what to do next. `zenius docs` prints
+zenius's docs on its errors, URLs, files and limits.
 For installation or connection problems, read `references/install.md` in the
 zenius Skill directory.
 
@@ -38,12 +38,12 @@ EOF
 ```
 
 If a sandbox blocks heredocs, use `zenius nodejs -e '<code>'`, with
-double-quoted JavaScript strings.
+double-quoted JavaScript strings and `'\''` for any single quote.
 
 The script runs in Node.js, not in the web Page: zenius's helpers and Node.js
-APIs work there; Page globals such as `window` and `document` don't. Put
-browser-side JavaScript inside `page.evaluate()`. Don't
-import Playwright or launch another browser.
+APIs work there; Page globals such as `window`, `document` and `location`
+don't. Put browser-side JavaScript inside `page.evaluate()`. Don't import
+Playwright or launch another browser.
 
 It runs as an ES module body with top-level `await`, in a new Node.js process
 started in your shell's working directory and environment; load built-ins with
@@ -232,8 +232,7 @@ interactive ancestor or unique editable descendant; `fill()` and
 `setInputFiles()` only continue to a unique compatible control.
 
 `click()`, `fill()`, `hover()`, and `dragAndDrop()` scroll their target into
-view, by wheel input or else programmatically, so don't pre-scroll just to
-make a DOM target actionable.
+view, so don't pre-scroll just to make a DOM target actionable.
 
 If a control stays disabled until the tab has focus, call
 `await task.emulateFocus()`; on a page asking the user to grant access, hand
@@ -287,7 +286,8 @@ needs structured content, `text` being the plain-text fallback.
 
 In rich-text editors and editable grids, validate a small edit before
 repeating it at scale. Canvas-backed editors may show nothing through DOM text
-or selectors: verify with a screenshot.
+or selectors: verify with a screenshot or an application-specific visible
+state.
 
 If `page.screenshot()` fails while `page.evaluate()` still works, retry at
 most once. For a canvas, read its pixels through `page.evaluate()` with
@@ -298,7 +298,7 @@ blank).
 
 Use `page.evaluate()` for bulk extraction or complex in-page work. Its
 callback runs in a sandbox that sees the Page's DOM, not your script's
-variables, Node.js modules or page globals. Read the DOM: reading a page global
+variables or Node.js modules. Read the DOM: reading a page global
 (`window.app`, `typeof jQuery`) fails the call, even if caught. Code you hand
 the page itself (`<script>`, `eval()`, string timers) runs there. It, or a
 style or form you add, reloads the page before the user uses it and at the

@@ -139,6 +139,18 @@ describe("an error's message", () => {
     );
   });
 
+  it("picks its next step by zenius's text alone: the page's own words, quoted last, can't drop it", () => {
+    const next = CODE_GUIDE.ZEN_NOT_ACTIONABLE!.next;
+    const words = `Close what covers it. ${next}`;
+    const message = `page.click timed out after 500ms: page.click failed: element is disabled. The page's own words for it: "${words}"`;
+    const data = { reason: "disabled", description: words };
+    const error = fromWireError({ code: "ZEN_NOT_ACTIONABLE", message, data }, "page.click") as ZeniusError;
+    assert.ok(error.message.endsWith(`"${words}"\n${next}`), error.message);
+    assert.equal(nextStep("ZEN_NOT_ACTIONABLE", message, data), next);
+    // Without data.description, the same words would count as the runtime's.
+    assert.equal(nextStep("ZEN_NOT_ACTIONABLE", message, { reason: "disabled" }), undefined);
+  });
+
   it("after a dialog that opened during the call, says to check before repeating; before the call, nothing more", () => {
     // The runtime's two messages (observe/messages.sys.mjs dialogOpened), word for word.
     const during =

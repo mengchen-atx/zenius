@@ -995,7 +995,7 @@ async function pointStage(el, { action, position, hitTest, requireEnabled, stabi
         return { error: "element is not visible" };
       }
       if (requireEnabled && A.isActionTargetDisabled(el)) {
-        return { error: "element is disabled" };
+        return { error: "element is disabled", data: A.disabledData(el) };
       }
       const scroll = A.scrollRequestForPoint(el, point);
       if (scroll) {
@@ -1055,7 +1055,7 @@ function assertClickTarget(el, point, force) {
     throw transient("page.click failed: element is not connected");
   }
   if (A.isActionTargetDisabled(el)) {
-    throw transient("page.click failed: element is disabled");
+    throw transient("page.click failed: element is disabled", A.disabledData(el));
   }
   if (!force) {
     const interceptor = A.interceptingElementAtPoint(el, point);
@@ -1818,7 +1818,7 @@ function prepareFill(el, value, clearFirst) {
     return { error: "element is not visible" };
   }
   if (A.isActionTargetDisabled(el)) {
-    return { error: "element is disabled" };
+    return { error: "element is disabled", data: A.disabledData(el) };
   }
   if (el.readOnly) {
     return { error: "element is read only" };
@@ -1835,7 +1835,7 @@ function prepareFill(el, value, clearFirst) {
       const next = value.trim();
       focusQuietly(el);
       if (A.isActionTargetDisabled(el)) {
-        return { error: "element is disabled" };
+        return { error: "element is disabled", data: A.disabledData(el) };
       }
       el.value = next;
       if (el.value !== next) {
@@ -1853,7 +1853,7 @@ function prepareFill(el, value, clearFirst) {
   }
   focusQuietly(el);
   if (A.isActionTargetDisabled(el)) {
-    return { error: "element is disabled" };
+    return { error: "element is disabled", data: A.disabledData(el) };
   }
   const details = { status: "needsinput", kind: el.isContentEditable ? "contenteditable" : tag, cursorPoint: visibleCenter(el), before: String(observed) };
   if (!clearFirst) {
@@ -1886,12 +1886,12 @@ function focusQuietly(el) {
 
 const PERMANENT_FILL_ERRORS = /cannot be filled|non-numeric|malformed value|not an input, textarea/;
 
-function fillPreparationError(message) {
+function fillPreparationError(message, data) {
   const text = `page.fill failed: ${message}`;
   if (PERMANENT_FILL_ERRORS.test(message)) {
     return new ZenError("ZEN_INVALID_ARGUMENT", text);
   }
-  return transient(text);
+  return transient(text, data);
 }
 
 /** Insert the value the way CDP Input.insertText does; "" with clearFirst is a Delete key. */
@@ -2003,7 +2003,7 @@ function assertEditorClick(el, point, { enabled = true } = {}) {
     }
   }
   if (enabled && A.isActionTargetDisabled(el)) {
-    throw transient("page.fill failed: element is disabled");
+    throw transient("page.fill failed: element is disabled", A.disabledData(el));
   }
 }
 
@@ -2021,7 +2021,7 @@ async function activateEditor(el, args) {
   const win = el.ownerDocument.defaultView;
   pointerEvent(win, "mousemove", point.x, point.y, { buttons: 0, call: args.call });
   if (A.isActionTargetDisabled(el)) {
-    throw transient("page.fill failed: element is disabled");
+    throw transient("page.fill failed: element is disabled", A.disabledData(el));
   }
   await C.untilFree(win, args.deadline, "press");
   assertEditorClick(el, point);
@@ -2050,14 +2050,14 @@ async function fillElement(matched, args) {
   });
   let prep = prepareFill(el, value, clearFirst);
   if (prep.error) {
-    throw fillPreparationError(prep.error);
+    throw fillPreparationError(prep.error, prep.data);
   }
   const cursor = topPoint(el, prep.cursorPoint);
   if (prep.status === "done") {
     return { point: cursor };
   }
   if (A.isActionTargetDisabled(el)) {
-    throw transient("page.fill failed: element is disabled");
+    throw transient("page.fill failed: element is disabled", A.disabledData(el));
   }
   dispatchFillInput(el, value, clearFirst, args);
   let outcome = await verifyFill(el, prep.before, value, clearFirst);
@@ -2067,13 +2067,13 @@ async function fillElement(matched, args) {
   await activateEditor(el, args);
   prep = prepareFill(el, value, clearFirst);
   if (prep.error) {
-    throw fillPreparationError(prep.error);
+    throw fillPreparationError(prep.error, prep.data);
   }
   if (prep.status !== "needsinput") {
     throw new ZenError("ZEN_INTERNAL", "page.fill received an invalid preparation result");
   }
   if (A.isActionTargetDisabled(el)) {
-    throw transient("page.fill failed: element is disabled");
+    throw transient("page.fill failed: element is disabled", A.disabledData(el));
   }
   dispatchFillInput(el, value, clearFirst, args);
   outcome = await verifyFill(el, prep.before, value, clearFirst);
@@ -2102,7 +2102,7 @@ function selectOptions(matched, choices) {
     throw transient("page.selectOption failed: element is not visible");
   }
   if (A.isActionTargetDisabled(select)) {
-    throw transient("page.selectOption failed: element is disabled");
+    throw transient("page.selectOption failed: element is disabled", A.disabledData(select));
   }
   const options = Array.from(select.options);
   const chosen = [];

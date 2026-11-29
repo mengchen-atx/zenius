@@ -165,6 +165,36 @@ export function appliesTo(win) {
 }
 
 /**
+ * What zenius's state says about a disabled control in `win` (issue #4's
+ * hint in ZEN_NOT_ACTIONABLE, never the page's words): "handOff" on a grant
+ * page (G1), "emulateFocus" where the tab's switch is off and the document
+ * has no focus, else null. Null where emulation can't help: a challenge
+ * frame, or a frame whose top document is in another process.
+ *
+ * @param {Window} win  an unwaived (Xray) window
+ * @returns {"handOff"|"emulateFocus"|null}
+ */
+export function focusHintFor(win) {
+  try {
+    const bc = win?.browsingContext;
+    const top = bc && topDocument(bc);
+    if (!top) {
+      return null;
+    }
+    if (grantOf(top)) {
+      return "handOff";
+    }
+    if (challengeFrame(win)) {
+      return null;
+    }
+    // Through the Xray, hasFocus() is the native: the real answer.
+    return !emulating(bc) && !win.document.hasFocus() ? "emulateFocus" : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Playwright's rule for a document of an emulating tab: the top document is
  * focused, and a frame is while the tab's focus is in it or below, each
  * frame element up to the top being its document's focused element.
