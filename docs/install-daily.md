@@ -284,7 +284,13 @@ installed as a command and signed in (`claude` or `codex`, run once in
 Terminal). It looks in `~/.local/bin`, where both vendors' installers put
 them, then in `~/.claude/local`, `/opt/homebrew/bin`, `/usr/local/bin`,
 npm's global folders (`~/.npm-global`, Volta, Bun, nvm) and the `PATH`
-Zen started with. A desktop app's own copy isn't used. With neither,
+Zen started with. On a Mac, a Zen opened from the Dock, Finder or
+Spotlight starts with launchd's `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`),
+not the Terminal's: that adds nothing, and a CLI that only the Terminal's
+`PATH` reaches (fnm, asdf, mise, or an npm prefix not listed) isn't
+found, though `command -v` above finds it. The vendors' installers and
+Homebrew put the command in a folder the sidebar searches. A desktop
+app's own copy isn't used. With neither,
 nothing here stops: the sidebar says what to install, and it finds one
 installed later without reinstalling zenius. The vendors' commands are in
 the README's step 1. Steps 1 to 4 add no adapters, so after them, without

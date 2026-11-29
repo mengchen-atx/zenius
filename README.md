@@ -84,7 +84,11 @@ Terminal:
 The sidebar looks for `claude` and `codex` in `~/.local/bin`, where both
 vendors' installers put them, then in `~/.claude/local`,
 `/opt/homebrew/bin`, `/usr/local/bin`, npm's global folders
-(`~/.npm-global`, Volta, Bun, nvm) and the `PATH` Zen started with. A copy
+(`~/.npm-global`, Volta, Bun, nvm) and the `PATH` Zen started with. On a
+Mac, Zen opened from the Dock, Finder or Spotlight doesn't get your shell's
+`PATH`, so the sidebar misses a `claude` or `codex` that only your shell
+finds, such as one through fnm, asdf, mise or another npm folder. The
+vendors' installers and Homebrew put it where the sidebar looks. A copy
 inside a desktop app isn't used, since the app's sign-in goes only to its
 own copy. With neither, the sidebar says what to install. It finds one you
 install later, with no need to reinstall zen(ius).
