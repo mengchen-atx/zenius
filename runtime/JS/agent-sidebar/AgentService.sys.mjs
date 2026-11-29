@@ -53,7 +53,7 @@ import {
 } from "./remote.sys.mjs";
 // The zenius tasks the sidebar doesn't drive: read-only entries in the
 // directory, so every task the user has shows in one place.
-import { builtinAgents } from "./builtin.sys.mjs";
+import { AGENT_NAMES, builtinAgents } from "./builtin.sys.mjs";
 import { ExternalTasks, keptAccounts, QUOTES, sameAccounts } from "./external.sys.mjs";
 import { ExternalMarks, PIN_CAP } from "./pins.sys.mjs";
 // Chat's fetch rule: the lists of URLs a Chat session may fetch, so an
@@ -2975,6 +2975,9 @@ export const AgentService = {
   base: null,
   config: null,
   builtin: null, // builtinAgents()'s result while there's no config.json
+  missing: null, // its line saying what's missing, while none of them can run
+  agentListeners: new Set(), // the panels, which hear when the agents change (subscribeAgents)
+  refreshing: null, // refreshAgents' read, while it's under way
   conns: new Map(), // harness -> AcpConnection
   connecting: new Map(), // harness -> Promise<AcpConnection>
   options: new Map(), // harness -> the latest session's configOptions
@@ -5093,48 +5096,131 @@ export const AgentService = {
    * missing one fails as before. A config that can't be read leaves no agents
    * either: the list mustn't keep the agents of an earlier read (the UI's
    * sidebar tests). Runs again before each agent process starts, so an
-   * install or a removed CLI shows at the next one.
+   * install or a removed CLI shows at the next one, and the built-in agents
+   * also as the panel opens (refreshAgents). Nothing changes until the read
+   * ends (setAgents), so a question meanwhile finds the agents as they were.
    */
   async loadConfig() {
     const set = Services.prefs.getStringPref(PREF_CONFIG, "");
     const path = this.configPath();
-    this.builtin = null;
     if (set === BUILTIN_CONFIG) {
       return this.useBuiltin();
     }
     if (!path) {
-      this.config = null;
+      this.setAgents(null);
       return null;
     }
     let raw;
     try {
       raw = await IOUtils.readJSON(path);
     } catch (e) {
-      this.config = null;
       if (e?.name === "NotFoundError" && !set) {
         return this.useBuiltin();
       }
+      this.setAgents(null);
       throw new Error(`No agent configured (could not read ${path}). Run install.sh first.`);
     }
     const config = normalizeConfig(raw);
     if (!config?.agents || !Object.keys(config.agents).length) {
-      this.config = null;
+      this.setAgents(null);
       throw new Error(`${path} names no agents.`);
     }
-    this.config = config;
+    this.setAgents(config);
     return config;
   },
 
   /** The built-in agents as config.json would name them, or the line saying what's missing. */
   async useBuiltin() {
-    this.config = null;
     const found = await builtinAgents();
     if (!found.config) {
+      this.setAgents(null, { missing: found.missing });
       throw new Error(found.missing);
     }
-    this.builtin = found;
-    this.config = found.config;
+    this.setAgents(found.config, { builtin: found });
     return found.config;
+  },
+
+  /**
+   * What a read of the agents found, all at once. When the agents, or the
+   * line saying what's missing, change, a chat that never had a session
+   * goes to an agent that can run (rehome), and the panels hear of it.
+   */
+  setAgents(config, { builtin = null, missing = null } = {}) {
+    const before = JSON.stringify([Object.keys(this.config?.agents ?? {}), this.missing]);
+    this.config = config;
+    this.builtin = builtin;
+    this.missing = missing;
+    if (JSON.stringify([Object.keys(config?.agents ?? {}), missing]) === before) {
+      return;
+    }
+    for (const conv of this.conversations.values()) {
+      // One on its way has its own look (ensureSession).
+      if (!conv.busy && !conv.opening) {
+        this.rehome(conv);
+      }
+    }
+    for (const listener of [...this.agentListeners]) {
+      try {
+        listener();
+      } catch (e) {
+        console.error(LOG, e);
+      }
+    }
+  },
+
+  /** Hear when the agents change (setAgents): a panel's picker and its line. */
+  subscribeAgents(listener) {
+    this.agentListeners.add(listener);
+    return () => this.agentListeners.delete(listener);
+  },
+
+  /**
+   * The built-in agents again, as the panel opens, its box takes the focus
+   * or its picker opens, and before a chat's first session: a CLI the user
+   * installed since is offered then, with no restart. Not with a
+   * config.json of the user's own, which changes only by their hand and is
+   * read again as each agent starts anyway.
+   */
+  async refreshAgents() {
+    if (!this.builtin && !this.missing) {
+      return;
+    }
+    // A focus and a picker open often come together: they share one read.
+    this.refreshing ??= this.loadConfig()
+      .catch(e => debug("no agent yet:", e.message))
+      .finally(() => {
+        this.refreshing = null;
+      });
+    await this.refreshing;
+  },
+
+  /** Before a chat's agent starts, when that agent can't run: a chat made
+   * while no agent could run, on Claude Code by default, goes to one that
+   * can now (rehome), since the user may have installed Codex alone since.
+   * Its callers await it only then: an await yields even when there's
+   * nothing to do, and a chat whose agent can run starts it in the same
+   * turn, as before (the sidebar's limits tests watch it start). */
+  async findAgent(conv) {
+    await this.refreshAgents();
+    this.rehome(conv);
+  },
+
+  /**
+   * A chat on an agent that can't run, which never had a session: to the
+   * agent a new chat starts with, if one can run. Such a chat was made
+   * while none could, on Claude Code by default, and the user may then have
+   * installed Codex. That's no pick of the user's. A chat that had a
+   * session keeps its agent.
+   */
+  rehome(conv) {
+    if (conv.scope || conv.sessionId || conv.parkedId || conv.lineage.size || this.config?.agents?.[conv.harness]) {
+      return;
+    }
+    const next = this.preferredHarness();
+    if (next !== conv.harness && this.config?.agents?.[next]) {
+      conv.harness = next;
+      conv.emit({ type: "session" });
+    }
   },
 
   /**
@@ -5156,12 +5242,14 @@ export const AgentService = {
       .map(([id, agent]) => ({ id, name: agent.name || id }));
   },
 
-  /** The same, once config.json and the cached options are in. */
+  /** The same, once config.json and the cached options are in: the
+   * built-in agents found again (refreshAgents), so a new panel offers a CLI
+   * installed since. */
   async harnesses(scope = null) {
     if (scope) {
       return this.harnessList(scope);
     }
-    if (!this.config) {
+    if (!this.config || this.builtin || this.missing) {
       await this.loadConfig();
     }
     await this.optionsReady;
@@ -5180,14 +5268,25 @@ export const AgentService = {
     if (id === SELF_CHECK_HARNESS) {
       return { ok: true, reason: "" };
     }
-    return availability(this.config?.agents?.[id]);
+    const agent = this.config?.agents?.[id];
+    // Without a config.json of the user's own, an agent that isn't there
+    // isn't installed: the reason (the box's placeholder) mustn't name a
+    // file the user doesn't have. The empty chat's line says what to do.
+    if (!agent && this.missing) {
+      return { ok: false, reason: "no agent found" };
+    }
+    if (!agent && this.builtin) {
+      return { ok: false, reason: `${AGENT_NAMES[id] ?? id} isn't installed` };
+    }
+    return availability(agent);
   },
 
-  /** Throws harnessAvailable's reason unless the agent may run now. */
+  /** Throws harnessAvailable's reason unless the agent may run now. A
+   * built-in agent that isn't there goes by its name, not its id. */
   mustRun(harness) {
     const { ok, reason } = this.harnessAvailable(harness);
     if (!ok) {
-      throw new Error(`${this.config?.agents?.[harness]?.name || harness} can't run in the sidebar: ${reason}.`);
+      throw new Error(`${this.config?.agents?.[harness]?.name || AGENT_NAMES[harness] || harness} can't run in the sidebar: ${reason}.`);
     }
   },
 
@@ -5263,7 +5362,9 @@ export const AgentService = {
         const config = await this.loadConfig();
         const agent = config?.agents?.[harness];
         if (!agent) {
-          throw new Error(`config.json has no agent called "${harness}".`);
+          // With the built-in agents, as a chat that keeps its session on a
+          // CLI removed since: it isn't installed (harnessAvailable).
+          throw new Error(this.builtin ? `${AGENT_NAMES[harness] ?? harness} isn't installed.` : `config.json has no agent called "${harness}".`);
         }
         this.mustRun(harness);
         let env = await leanCodexEnv(agent);
@@ -5305,6 +5406,9 @@ export const AgentService = {
 
   async ensureSession(conv) {
     const resets = conv.resets;
+    if (!this.config?.agents?.[conv.harness]) {
+      await this.findAgent(conv);
+    }
     const conn = await this.connection(conv.harness, conv.kind, conv);
     conn.lastUsed = conv.lastUsed = Date.now();
     // Started over while the agent started (reset: New chat, another agent):
@@ -6233,6 +6337,9 @@ export const AgentService = {
     let seen = null; // the page as the session has it once this question is in
     let conn = null;
     try {
+      if (!this.config?.agents?.[conv.harness]) {
+        await this.findAgent(conv);
+      }
       const name = this.config?.agents?.[conv.harness]?.name || conv.harness;
       if (replace) {
         conv.setStatus("Going back…");

@@ -18,6 +18,7 @@ const { AgentService, USER_SEND, editLossText, isCredentialAsk, MODEL_OPTION, EF
   new URL("AgentService.sys.mjs", import.meta.url).href
 );
 const { ENDED_TEXT, replyLine, sourceParts } = ChromeUtils.importESModule(new URL("external.sys.mjs", import.meta.url).href);
+const { LINE_COMMANDS } = ChromeUtils.importESModule(new URL("builtin.sys.mjs", import.meta.url).href);
 // What a task's menus offer and say, shared with All tasks' right-click menu.
 const TaskMenu = ChromeUtils.importESModule(new URL("taskmenu.sys.mjs", import.meta.url).href);
 const glue = window.browsingContext.topChromeWindow.ucAgentSidebar;
@@ -91,6 +92,7 @@ const els = {
   archiveTask: $("archive-task"),
   messages: $("messages"),
   empty: $("empty"),
+  noAgent: $("no-agent"),
   earlier: $("earlier"),
   earlierText: $("earlier-text"),
   earlierOpen: $("earlier-open"),
@@ -1340,6 +1342,29 @@ function availability(harness) {
 }
 
 /**
+ * With no agent to offer (no config.json, and no CLI found), the empty chat
+ * says what to install in the built-in agents' own line
+ * (AgentService.missing), its commands as code, in place of the hints.
+ * Never in a self-check window, whose agent is its own.
+ */
+function renderNoAgent() {
+  const line = !scope && !harnesses.length ? AgentService.missing : null;
+  els.noAgent.hidden = !line;
+  els.noAgent.replaceChildren();
+  if (!line) return;
+  // A command only where it stands alone: a CLI's name is also in its
+  // vendor's URL, and could be in a folder's path.
+  const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const alone = new RegExp(`(?<![\\w./-])(?:${LINE_COMMANDS.map(escape).join("|")})(?![\\w./-])`, "g");
+  let last = 0;
+  for (const match of line.matchAll(alone)) {
+    els.noAgent.append(line.slice(last, match.index), Object.assign(document.createElement("code"), { textContent: match[0] }));
+    last = match.index + match[0].length;
+  }
+  els.noAgent.append(line.slice(last));
+}
+
+/**
  * The composer's label: the chat's model and its effort ("Opus 5.5 Low",
  * the effort in gray, with no dot), or the agent's name until it reports
  * its models. It opens the model picker, which redraws with it.
@@ -1560,6 +1585,8 @@ function placePicker() {
 }
 
 function openPicker() {
+  // A CLI installed since shows as its family (AgentService.subscribeAgents).
+  AgentService.refreshAgents();
   if (!conv) {
     return;
   }
@@ -2659,6 +2686,9 @@ els.input.addEventListener("input", () => {
   warmUp();
 });
 els.input.addEventListener("focus", warmUp);
+// Back from installing a CLI: the agents are looked for again, and the
+// panel follows (subscribeAgents), with no restart.
+els.input.addEventListener("focus", () => AgentService.refreshAgents());
 els.input.addEventListener("keydown", event => {
   // A key the user's IME takes (a Chinese or Japanese composition's Enter or
   // Escape) only commits or cancels the composition, whichever way the
@@ -3403,6 +3433,15 @@ const api = {
 };
 
 const unsubscribeTasks = AgentService.subscribeTasks(() => scheduleBinding(), scope);
+// The agents changed (AgentService.setAgents): a CLI installed or removed
+// since, or no agent at all.
+const unsubscribeAgents = AgentService.subscribeAgents(() => {
+  harnesses = AgentService.harnessList(scope);
+  renderOptions();
+  renderNoAgent();
+  // The box's placeholder names why the chat's agent can't run (placeholders).
+  renderStatus();
+});
 // A self-check window's panel is synthetic: the user's problem reports never show there.
 const unmountFeedback = scope ? null : mountFeedback({ el: $("feedback"), service: AgentService, openLink: url => glue.openLink(url) });
 
@@ -3419,6 +3458,7 @@ window.addEventListener("unload", () => {
   }
   reading.clear();
   unsubscribeTasks();
+  unsubscribeAgents();
   glue?.detachPanel(api);
 });
 
@@ -3426,7 +3466,12 @@ AgentService.harnesses(scope)
   .then(list => {
     harnesses = list;
     renderOptions();
+    renderNoAgent();
   })
-  .catch(e => console.error("[agent-sidebar]", e));
+  .catch(e => {
+    // No agent: the empty chat says what to install.
+    renderNoAgent();
+    console.error("[agent-sidebar]", e);
+  });
 
 glue?.attachPanel(api);

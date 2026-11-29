@@ -339,7 +339,7 @@ test("ui.sidebarStatus names the config it reads, and says when it's missing; wh
         node: null,
         clis: { claude: null, codex: null },
         adapters: { claude: false, codex: false },
-        missing: `No agent to offer: install Claude Code (claude) or Codex (codex); run zenius's installer again, for its agent adapters in ${typed(empty.root)}.`,
+        missing: `No agent found. Install Claude Code (curl -fsSL https://claude.ai/install.sh | bash) or Codex (curl -fsSL https://chatgpt.com/codex/install.sh | sh) in Terminal, then run claude or codex there to sign in; run zenius's installer again, for its agent adapters in ${typed(empty.root)}.`,
       },
     });
   } finally {
@@ -485,9 +485,9 @@ test("without a config.json, what's missing is one line: no CLI, no adapters, No
     out.missing = await chrome(USE_BUILTIN, { ...full, config: full.missing });
     out.unreadable = await chrome(USE_BUILTIN, { ...full, config: bad });
     out.none = await chrome(USE_BUILTIN, { ...full, config: "none" });
-    assert.deepEqual(out.noCli, { error: "No agent to offer: install Claude Code (claude) or Codex (codex).", config: null, builtin: false });
-    assert.deepEqual(out.noAdapters, { error: `No agent to offer: run zenius's installer again, for its agent adapters in ${typed(machines.noAdapters.root)}.`, config: null, builtin: false });
-    assert.deepEqual(out.broken, { error: `No agent to offer: run zenius's installer again, since its link to Node (${typed(join(machines.broken.root, "node"))}) is missing or broken.`, config: null, builtin: false });
+    assert.deepEqual(out.noCli, { error: NO_CLI, config: null, builtin: false });
+    assert.deepEqual(out.noAdapters, { error: `No agent found. Run zenius's installer again, for its agent adapters in ${typed(machines.noAdapters.root)}.`, config: null, builtin: false });
+    assert.deepEqual(out.broken, { error: `No agent found. Run zenius's installer again, since its link to Node (${typed(join(machines.broken.root, "node"))}) is missing or broken.`, config: null, builtin: false });
     assert.equal(out.codexOnly.config.default, "codex");
     assert.deepEqual(Object.keys(out.codexOnly.config.agents), ["codex"], "only the agent whose CLI is there");
     assert.deepEqual(Object.keys(out.own.config.agents), ["mock", "mockclaude"], "the user's own config wins");
@@ -497,6 +497,99 @@ test("without a config.json, what's missing is one line: no CLI, no adapters, No
     assert.equal(out.unreadable.builtin, false);
     assert.deepEqual(out.none, { config: null, builtin: false });
     assert.equal(existsSync(dirname(full.missing)), false, "nothing was written where that config.json would be");
+  } finally {
+    await leaveBuiltin();
+    await useMock();
+  }
+});
+
+// With neither CLI: each vendor's install command (checked against their
+// docs), the CLI to run once to sign in, and that no restart is needed.
+const NO_CLI =
+  "No agent found. Install Claude Code (curl -fsSL https://claude.ai/install.sh | bash) or Codex (curl -fsSL https://chatgpt.com/codex/install.sh | sh) in Terminal, then run claude or codex there to sign in. The sidebar finds it without a restart.";
+
+test("with no agent, the empty chat says what to install and run to sign in, the commands as code to copy, in place of the hints; a CLI installed while Zen runs is found with no restart, as a question goes out, the picker opens or the box takes the focus; a chat made while none could run goes to the agent installed", async () => {
+  await useMock();
+  const later = builtinMachine("later", { clis: [] });
+  const focus = builtinMachine("later-focus", { clis: [] });
+  try {
+    const out = await chrome(
+      `${PICKER}
+      const install = async (m, name) => {
+        const path = PathUtils.join(m.bin, name);
+        await IOUtils.writeUTF8(path, "#!/bin/sh\\nexit 0\\n");
+        await IOUtils.setPermissions(path, 0o755);
+      };
+      const useMachine = async m => {
+        Services.prefs.setStringPref(${JSON.stringify(PREF_BUILTIN_ROOT)}, m.root);
+        Services.prefs.setStringPref(${JSON.stringify(PREF_BUILTIN_SEARCH)}, m.bin);
+        Services.prefs.setStringPref(${JSON.stringify(PREF)}, "builtin");
+        await AS.loadConfig().catch(() => {});
+        await usePanel();
+        const tab = win.gBrowser.addTab(arg.url, { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });
+        tabs.push(tab);
+        win.gBrowser.selectedTab = tab;
+        await S.until(() => tab.linkedBrowser.currentURI.spec === arg.url && !tab.hasAttribute("busy"));
+        return g.conversationFor(tab);
+      };
+      const view = () => ({
+        line: $("no-agent").hidden ? null : $("no-agent").textContent,
+        code: [...$("no-agent").querySelectorAll("code")].map(c => c.textContent),
+        hints: doc.defaultView.getComputedStyle(doc.querySelector("#empty .chat-only")).display !== "none",
+        picker: !$("pick").hidden,
+        box: $("input").placeholder,
+      });
+      try {
+        const res = {};
+        // The panel finds no agent as it loads.
+        const shown = () => S.until(() => !$("no-agent").hidden).catch(() => {});
+        let conv = await useMachine(arg.later);
+        await shown();
+        res.none = view();
+        // Codex alone, installed meanwhile: the question finds it, and the
+        // chat, made on Claude Code while none could run, goes to it.
+        await install(arg.later, "codex");
+        await ask(conv, "LATER " + arg.run);
+        res.asked = { ...view(), agent: conv.harness, answer: (conv.messages.findLast(m => m.role === "assistant")?.text ?? "").split(" | ")[0] };
+        // Claude Code isn't installed yet: the sidebar says so, naming no config.json.
+        res.claudeMissing = { reason: AS.harnessAvailable("claude").reason, start: await AS.connection("claude", "chat").then(() => "started", e => e.message) };
+        // Then Claude Code: the picker finds it.
+        await install(arg.later, "claude");
+        await openPicker();
+        await S.until(() => bar()?.length === 2);
+        res.bar = bar();
+        key("Escape");
+        // Another machine: the box's focus finds Claude Code.
+        conv = await useMachine(arg.focus);
+        await shown();
+        res.focusNone = view().line !== null;
+        await install(arg.focus, "claude");
+        $("input").dispatchEvent(new doc.defaultView.FocusEvent("focus"));
+        await S.until(() => $("no-agent").hidden);
+        res.focused = { ...view(), agent: conv.harness };
+        return res;
+      } finally {
+        Services.prefs.clearUserPref(${JSON.stringify(PREF_BUILTIN_ROOT)});
+        Services.prefs.clearUserPref(${JSON.stringify(PREF_BUILTIN_SEARCH)});
+        done();
+      }
+    `,
+      { later, focus, url: `${www()}/zen-ux/links.html?later`, run }
+    );
+    assert.deepEqual(
+      out.none,
+      { line: NO_CLI, code: ["curl -fsSL https://claude.ai/install.sh | bash", "curl -fsSL https://chatgpt.com/codex/install.sh | sh", "claude", "codex"], hints: false, picker: false, box: "no agent found" },
+      "the line, its commands as code, no hints and no picker, and a box that names no config.json"
+    );
+    assert.deepEqual(out.asked, { line: null, code: [], hints: true, picker: true, box: "Ask about this page…", agent: "codex", answer: `Echo: LATER ${run}` }, "Codex answered, with no restart");
+    assert.ok(received(later.log("codex")).some(m => m.method === "session/prompt"), "through the built-in Codex");
+    assert.equal(out.claudeMissing.reason, "Claude Code isn't installed", "with the built-in agents, a missing one isn't installed, not missing from a config.json");
+    // connection()'s own words, or mustRun's when an earlier test's Claude
+    // Code process still runs in this suite's Zen.
+    assert.match(out.claudeMissing.start, /^(Claude Code can't run in the sidebar: )?Claude Code isn't installed\.$/);
+    assert.deepEqual(out.bar, ["Claude", "GPT (open)"], "Claude Code joins the picker");
+    assert.equal(out.focusNone, true);
+    assert.deepEqual(out.focused, { line: null, code: [], hints: true, picker: true, box: "Ask about this page…", agent: "claude" }, "the box's focus found Claude Code");
   } finally {
     await leaveBuiltin();
     await useMock();

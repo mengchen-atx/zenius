@@ -42,6 +42,27 @@ const AGENTS = [
   },
 ];
 
+/**
+ * Each vendor's install command, the first its own docs give, for the line
+ * that says no agent can run. Both installers put the CLI in ~/.local/bin,
+ * searchFolders' first folder (Codex's in $CODEX_INSTALL_DIR if that's
+ * set), and neither needs npm. Codex's is `| sh`, as its docs have it.
+ */
+export const INSTALL_COMMANDS = {
+  claude: "curl -fsSL https://claude.ai/install.sh | bash",
+  codex: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+};
+
+/**
+ * The line's commands, which the panel shows as code to copy (panel.js,
+ * renderNoAgent): the install commands, and each CLI's own name, which
+ * the user runs once in Terminal to sign in.
+ */
+export const LINE_COMMANDS = [...Object.values(INSTALL_COMMANDS), ...AGENTS.map(spec => spec.cli)];
+
+/** Each built-in agent's name by its id: "Claude Code", "Codex". */
+export const AGENT_NAMES = Object.fromEntries(AGENTS.map(spec => [spec.id, spec.name]));
+
 /** Where the system's own commands are, after the agent's folders. */
 const SYSTEM_PATH = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 
@@ -167,7 +188,7 @@ export async function builtinAgents() {
   const parts = [];
   const withCli = AGENTS.filter(spec => found[spec.id].cli);
   if (!withCli.length) {
-    parts.push("install Claude Code (claude) or Codex (codex)");
+    parts.push(`install Claude Code (${INSTALL_COMMANDS.claude}) or Codex (${INSTALL_COMMANDS.codex}) in Terminal, then run ${AGENTS.map(spec => spec.cli).join(" or ")} there to sign in`);
   }
   if (!Object.values(found).some(f => f.adapter)) {
     parts.push(`run zenius's installer again, for its agent adapters in ${tilde(folder)}`);
@@ -177,5 +198,12 @@ export async function builtinAgents() {
     // A CLI, and adapters, but not that CLI's.
     parts.push(`run zenius's installer again, for the adapter of ${withCli.map(spec => spec.name).join(" and ")} in ${tilde(folder)}`);
   }
-  return { config: null, found, node: hasNode ? node : null, missing: `No agent to offer: ${parts.join("; ")}.`, folder };
+  const todo = parts.join("; ");
+  let missing = `No agent found. ${todo.charAt(0).toUpperCase()}${todo.slice(1)}.`;
+  if (parts.length === 1 && !withCli.length) {
+    // Only the CLI: the sidebar looks again (AgentService.refreshAgents), so
+    // the user needn't restart Zen, which zenius never asks.
+    missing += " The sidebar finds it without a restart.";
+  }
+  return { config: null, found, node: hasNode ? node : null, missing, folder };
 }
