@@ -192,7 +192,7 @@ zen(ius) 以 MIT 许可证开源，运行在 Zen 里的那部分也包括在内�
 
 </div>
 
-**速度**（[报告](docs/eval/bench-comparison.md)）。两边在同一台 Mac 上跑同一套基准 `tests/bench/bench.mjs`：每项操作先预热 2 次，再计时 20 次。zen(ius) 的中位数[在全部 27 项操作上都更低，其中 16 项快 10 倍以上](docs/eval/bench-comparison.md)，居中的那项操作快 [13 倍](docs/eval/bench-comparison.md)。点击一次，zen(ius) 要 [27 ms，Ego Lite 要 1.0 s](docs/eval/bench-comparison.md)；给很大的页面做快照，要 [79 ms，Ego Lite 要 9.3 s](docs/eval/bench-comparison.md)。报告里也有每项的 p95。
+**速度**（[报告](docs/eval/bench-comparison.md)）。两边在同一台 Mac 上跑同一套基准 `tests/bench/bench.mjs`：每项操作先预热 2 次，再计时 20 次。zen(ius) 的中位数[在全部 27 项操作上都更低，其中 16 项快 10 倍以上](docs/eval/bench-comparison.md)，居中的那项操作快 [13 倍](docs/eval/bench-comparison.md)。一个页面里第一次之后的点击，zen(ius) 要 [27 ms，Ego Lite 要 1.0 s](docs/eval/bench-comparison.md)；第一次点击最多要先[等 0.75 s](docs/eval/bench-comparison.md#the-first-click-in-a-page-since-0112)，让指针停稳。给很大的页面做快照，要 [79 ms，Ego Lite 要 9.3 s](docs/eval/bench-comparison.md)。报告里也有每项的 p95。
 
 **功能对等**（[报告](docs/eval/e2e-zenius.md)）。我们把 Ego Lite 自己的真实浏览器端到端测试（83 个用例，v2.2.1）移植到了 `tests/e2e/`。[适用于 zen(ius) 的 67 个用例全部通过，也没有一个时过时不过](docs/eval/e2e-zenius.md)。其余 16 个里，15 个测的是 zen(ius) 没有的东西（Ego Lite 旧版 v1 的辅助函数、CDP 本身和 Chromium 的 PDF 查看器），1 个测的是任务页面里的 Service Worker，zen(ius) 有意拒绝它。
 

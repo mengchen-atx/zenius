@@ -465,8 +465,10 @@ names the build it ran on.
 warm-ups. zen(ius)'s median was lower on
 [all 27 operations, 16 of them by 10× or more](docs/eval/bench-comparison.md),
 and the median operation was [13× faster](docs/eval/bench-comparison.md). A
-click took [27 ms against Ego Lite's 1.0 s](docs/eval/bench-comparison.md),
-and a snapshot of a huge page
+click after the first in a page took
+[27 ms against Ego Lite's 1.0 s](docs/eval/bench-comparison.md); the first
+[waits up to 0.75 s](docs/eval/bench-comparison.md#the-first-click-in-a-page-since-0112)
+for the pointer to settle. A snapshot of a huge page took
 [79 ms against 9.3 s](docs/eval/bench-comparison.md). The report has each
 p95 too.
 
