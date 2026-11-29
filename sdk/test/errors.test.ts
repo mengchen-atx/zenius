@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 
 import { CODE_GUIDE, REFUSAL_GUIDE, codeHelp, nextStep, SANDBOX_BLOCKED_NEXT } from "../src/error-guide.ts";
+import { HELD_TURN_WAIT_S } from "../src/limits.ts";
 import { fromWireError, isHardStopCode, ZEN_ERROR_CODES, ZeniusError } from "../src/errors.ts";
 import { helpText } from "../src/help.ts";
 import { hasHardStop } from "../src/output.ts";
@@ -236,8 +237,11 @@ describe("an error's message", () => {
     const error = fromWireError({ code: "ZEN_TASK_SPACE_USER_IN_CONTROL", message: text, data }, "takeOverTaskSpace", false) as ZeniusError;
     assert.match(error.message, /^takeOverTaskSpace: The user's step in this task space shows a secret/);
     assert.match(error.message, /takeOverTaskSpace\(\) and claimTaskSpace\(\) are refused until then/);
-    assert.ok(error.message.includes("run `zenius wait 7` as one and end your turn"), error.message);
-    assert.doesNotMatch(error.message, /retryAfterMs|Reply 'continue' when ready/);
+    // The wait for the hand back, as the guide's "User control" gives it for each kind of host.
+    assert.ok(error.message.includes("In Claude Code, run `zenius wait 7` in the background and end your turn"), error.message);
+    assert.ok(error.message.includes(`Elsewhere (Codex, agy), keep your turn until \`zenius wait 7 --timeout ${HELD_TURN_WAIT_S}\` exits`), error.message);
+    assert.ok(error.message.includes("on exit 4, end your turn and ask the user to send you a message after they press Resume agent"), error.message);
+    assert.doesNotMatch(error.message, /retryAfterMs|Reply 'continue' when ready|<spaceId>|if your harness/);
     assert.equal(isHardStopCode(error.code, error.data), true);
     assert.equal((error as ZeniusError & { secret?: boolean }).secret, true);
   });

@@ -6,6 +6,7 @@
 // the agent has to act on the guidance, not just report it.
 
 import { CODE_GUIDE, withNextStep } from "./error-guide.ts";
+import { HELD_TURN_WAIT_S } from "./limits.ts";
 import { markHardStop } from "./output.ts";
 
 export type WireError = { code?: unknown; message?: unknown; data?: unknown };
@@ -56,21 +57,22 @@ const STOPPED_GUIDANCE = [
   "  const task = await claimTaskSpace(spaceId)",
 ].join("\n");
 
-// A terminal agent whose harness tells it when a background command exits
-// leaves `zenius wait` running (wait.ts) and goes on at the user's Resume
-// agent; skill/guide.md says the same after a hand-off. hardStopGuidance puts
-// in the task's id.
-const BACKGROUND_WAIT =
-  "If your harness tells you when a background command exits, run `zenius wait <spaceId>` as one and end your turn: it exits once the user gives the task back, and says what to do next.";
+// A terminal agent waits for the hand back with `zenius wait` (wait.ts), as
+// skill/guide.md's "User control" says (issue #5). Claude Code tells the
+// agent when a background command exits, so the wait runs in the background
+// and the turn ends. Codex and agy start no turn at that exit, so the agent
+// keeps its turn on the wait, up to the bound, and past it asks the user for
+// a message. `after` is when the user gives the task back. hardStopGuidance
+// puts in the task's id.
+const waitForHandBack = (after: string) =>
+  `In Claude Code, run \`zenius wait <spaceId>\` in the background and end your turn: its exit wakes you ${after}. Elsewhere (Codex, agy), keep your turn until \`zenius wait <spaceId> --timeout ${HELD_TURN_WAIT_S}\` exits, polling a Codex session with write_stdin and no input; on exit 4, end your turn and ask the user to send you a message ${after}.`;
 
 const USER_CONTROL_GUIDANCE = [
   "Control of this task space is with the user, either through task.handOff() or a takeover in the browser, so browser commands are paused.",
   "This is a hard stop, not an obstacle to route around — do not retry and do not take control back on your own.",
-  `${BACKGROUND_WAIT} Tell the user to press Resume agent in Zen when they're done.`,
-  "Otherwise wait until the user explicitly asks you to continue, then take control back and resume:",
+  `Tell the user to press Resume agent in Zen when they're done. ${waitForHandBack("after they press Resume agent")}`,
+  "Once the wait exits 0, or the user tells you to continue, take control back and resume:",
   "  const task = await takeOverTaskSpace(spaceId)",
-  "",
-  `Without that wait, offer the user choices like "Continue" or "Finish task" if your harness supports it; otherwise tell them: "You now control this task space. Reply 'continue' when ready and I will resume."`,
 ].join("\n");
 
 // A step marked secret, by handOff({ secret: true }) or by the user in Zen,
@@ -79,16 +81,16 @@ const USER_CONTROL_GUIDANCE = [
 const SECRET_STEP_GUIDANCE = [
   "The user's step in this task space shows a secret (your handOff() said so, or the user marked it in Zen), so the task stays theirs until they press Resume agent, which clears the page: takeOverTaskSpace() and claimTaskSpace() are refused until then.",
   "This is a hard stop, not an obstacle to route around: don't retry.",
-  `${BACKGROUND_WAIT} Tell the user to press Resume agent in Zen once they've copied what they need.`,
-  "Otherwise end the round: ask the user to press Resume agent when they're done, then resume with takeOverTaskSpace(spaceId) once they say they have.",
+  `Tell the user to press Resume agent in Zen once they've copied what they need. ${waitForHandBack("after they press Resume agent")}`,
+  "Once the wait exits 0, or the user says they've pressed it, resume with takeOverTaskSpace(spaceId).",
 ].join("\n");
 
 function userPromptGuidance(firstLine: string): string {
   return [
     firstLine,
-    "The user now controls this task space. Wait for the user to handle the prompt.",
-    `${BACKGROUND_WAIT} Answering the prompt gives it back.`,
-    "Otherwise resume only after the user confirms, using takeOverTaskSpace(spaceId).",
+    "The user now controls this task space. Wait for the user to handle the prompt: answering it gives the task back.",
+    waitForHandBack("after they answer the prompt"),
+    "Once the wait exits 0, or the user confirms, resume with takeOverTaskSpace(spaceId).",
   ].join("\n");
 }
 

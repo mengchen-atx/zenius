@@ -3,7 +3,9 @@
 // because the user holds the task (skill/guide.md, "User control"). It ends
 // once the user hands the task back: exit 0, and the agent then takes the
 // task over with takeOverTaskSpace(id) and goes on. Exit 3: the task ended,
-// or is gone. Exit 4: --timeout passed.
+// or is gone. Exit 4: --timeout passed, as it does for a held turn in a host
+// that doesn't tell the agent when a background command exits (Codex, agy;
+// limits.ts HELD_TURN_WAIT_S).
 //
 // It takes none of the hand back's notes (spaces.waitForControl keepNotes),
 // so the task's own takeOver still gets them. While it waits, the user's card
@@ -75,7 +77,12 @@ export async function waitCommand(rest: string[], instanceFlag: string | undefin
     while (true) {
       const left = deadline - Date.now();
       if (left <= 0) {
-        writeStderr(`zenius wait: task ${id} is still the user's after ${timeoutS} s. Run zenius wait ${id} again to go on waiting.\n`);
+        // The guide's held turn ends here (issue #5): the agent's host
+        // won't start a turn when a later wait exits, so the user's message
+        // after their Resume agent does, and this wait run again ends at once.
+        writeStderr(
+          `zenius wait: task ${id} is still the user's after ${timeoutS} s. End your turn, and ask the user to send you a message once they've given it back in Zen; then run zenius wait ${id} again, which ends at once if they have.\n`,
+        );
         return 4;
       }
       const ms = Math.min(CALL_MS, left);

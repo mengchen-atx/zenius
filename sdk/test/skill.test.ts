@@ -12,6 +12,7 @@ import { CODE_GUIDE } from "../src/error-guide.ts";
 import { taskSpace } from "../src/globals.ts";
 import { GUIDE_PLATFORMS, MAX_GUIDE_LENGTH, renderGuide, selectPlatform, type GuidePlatform } from "../src/guide.ts";
 import { helpText } from "../src/help.ts";
+import { HELD_TURN_WAIT_S } from "../src/limits.ts";
 import { learnContext, runSiteBrowserTool, runSiteTool, siteSkills, wrapBrowserTool } from "../src/learning/index.ts";
 import { validateLearnings } from "../src/learning/validate.ts";
 import { skillDir } from "../src/skill-dir.ts";
@@ -115,7 +116,15 @@ describe("the usage guide", () => {
     assert.match(control, /type into the page and leave the question unanswered, the call fails with `ZEN_TASK_SPACE_USER_IN_CONTROL` and reason `manual_takeover`/);
     assert.match(control, /resume with `takeOverTaskSpace\(id\)`/);
     // A secret step waits for the user's Resume: the core refuses the agent's own way back.
-    assert.match(control, /On a step you or the user marked secret, it fails with `error\.secret` until their Resume agent: start `zenius wait <id>`\./);
+    assert.match(control, /On a step you or the user marked secret, `takeOverTaskSpace\(\)` fails with\s+`error\.secret` until their Resume agent: wait for it as above\./);
+    // The wait for Resume agent, by host (issue #5): Claude Code hears a
+    // background command's exit; Codex and agy don't, so the turn stays open
+    // on the wait up to the bound the hard-stop guidance and the limits use.
+    const flat = control.replace(/\s+/g, " ");
+    assert.ok(flat.includes("In Claude Code, run `zenius wait <id>` in the background and end your turn."), flat);
+    assert.ok(flat.includes(`Elsewhere (Codex, agy), keep your turn until \`zenius wait <id> --timeout ${HELD_TURN_WAIT_S}\` exits, polling a Codex session with \`write_stdin\` and no input.`), flat);
+    assert.ok(flat.includes("On exit 4, end your turn and ask the user to send a message once they've pressed Resume agent."), flat);
+    assert.doesNotMatch(flat, /if your harness tells you/);
     // The badge is the Agents Space's (SPEC §3.8 "The badge").
     assert.match(control, /`handOff\(\)` badges the Agents Space[^\n]*nothing notifies the user outside the browser/);
   });

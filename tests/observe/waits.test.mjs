@@ -310,6 +310,15 @@ test("waitForSelector: Ego's selector forms and states", () =>
     const invalid = await page.fail("page.waitForSelector", { target: "[" });
     assert.equal(invalid.code, "ZEN_INVALID_ARGUMENT");
     assert.match(invalid.message, /^Invalid selector: \[/);
+    assert.doesNotMatch(invalid.message, /Playwright/, "broken CSS is only broken CSS");
+    // Playwright's other engines and pseudo-classes fail as CSS, and the
+    // error says what zenius takes instead.
+    for (const target of ["role=button", "data-testid=submit", "internal:role=button", "button:visible", ":nth-match(li, 2)", 'button:text("Go")']) {
+      const playwright = await page.fail("page.waitForSelector", { target });
+      assert.equal(playwright.code, "ZEN_INVALID_ARGUMENT", target);
+      assert.ok(playwright.message.startsWith(`Invalid selector: ${target}: `), playwright.message);
+      assert.match(playwright.message, /\. That's Playwright syntax outside zenius's subset\. Expected loc=role:<role>\[name="<exact name>"\], /, playwright.message);
+    }
     const twice = await page.fail("page.waitForSelector", { target: "loc=css:.duplicate-action" });
     assert.equal(twice.code, "ZEN_SELECTOR_AMBIGUOUS");
     assert.equal(

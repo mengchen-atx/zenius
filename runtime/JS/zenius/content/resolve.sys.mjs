@@ -590,6 +590,15 @@ function numericCssIdHint(raw) {
   return match ? `CSS ids beginning with a digit must be escaped; use ${prefix}[id=${JSON.stringify(match[1])}]` : undefined;
 }
 
+/**
+ * Playwright's own selector syntax outside the subset parseTarget takes: an
+ * engine's prefix before any "[" (role=, id=, data-testid=, internal:role=),
+ * which no CSS selector has, or a Playwright-only pseudo-class. It reaches
+ * the CSS parser and fails there, and the error then says what zenius takes
+ * (skill/guide.md lists the subset, and doesn't repeat that the rest fails).
+ */
+const PLAYWRIGHT_ONLY = /^\s*[A-Za-z][\w-]*(?::[\w-]+)*=|:(?:visible\b|nth-match\(|text\()/;
+
 function invalidSelector(target, e) {
   const exc = e?.message || String(e) || "evaluation error";
   if (e instanceof ZenError) {
@@ -599,7 +608,8 @@ function invalidSelector(target, e) {
     return new ZenError("ZEN_INVALID_ARGUMENT", `Invalid selector: ${target.locator.raw}: ${exc}`, { selector: target.raw });
   }
   const hint = numericCssIdHint(target.raw);
-  return new ZenError("ZEN_INVALID_ARGUMENT", `Invalid selector: ${target.raw}${hint ? `. ${hint}` : ""}: ${exc}`, {
+  const playwright = target.kind === "css" && PLAYWRIGHT_ONLY.test(target.raw) ? `. That's Playwright syntax outside zenius's subset. ${LOCATOR_GRAMMAR}` : "";
+  return new ZenError("ZEN_INVALID_ARGUMENT", `Invalid selector: ${target.raw}${hint ? `. ${hint}` : ""}: ${exc}${playwright}`, {
     selector: target.raw,
   });
 }

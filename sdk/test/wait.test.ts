@@ -75,12 +75,15 @@ describe("zenius wait", () => {
     assert.match(gone.stderr, /^ZEN_TASK_SPACE_NOT_FOUND: zenius wait: /);
   });
 
-  it("exits 4 at --timeout, asking again as each call's own limit passes", async () => {
+  it("exits 4 at --timeout, asking again as each call's own limit passes, and says to end the turn and ask the user for a message", async () => {
     const space = mock.addSpace("wait timeout", "agentDelegatedToUser");
     const before = waitCalls(mock).length;
     const result = await wait([String(space.id), "--timeout", "1"]);
     assert.equal(result.code, 4, result.stderr);
-    assert.equal(result.stderr, `zenius wait: task ${space.id} is still the user's after 1 s. Run zenius wait ${space.id} again to go on waiting.\n`);
+    assert.equal(
+      result.stderr,
+      `zenius wait: task ${space.id} is still the user's after 1 s. End your turn, and ask the user to send you a message once they've given it back in Zen; then run zenius wait ${space.id} again, which ends at once if they have.\n`,
+    );
     assert.ok(waitCalls(mock).length > before);
     assert.ok(waitCalls(mock).at(-1)!.params.timeout <= 1000, "no call outlasts --timeout");
   });

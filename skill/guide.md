@@ -101,8 +101,7 @@ Supported TaskSpace API:
   `emulateFocus()`, `finish({ keep })`
 
 Pages get permanent labels such as `p1` and `p2`; prefer them to custom
-`{ as }` values. Reuse or close Pages as the task proceeds; the runtime says
-when the Page budget is reached.
+`{ as }` values. Reuse or close Pages as the task proceeds.
 
 `task.page(label)` only refers to an existing Page and never creates one; its
 handle is always truthy, so `task.page("p2") || await task.newPage()` and
@@ -224,8 +223,7 @@ whitespace, ignores case, and matches a substring; quoted text such as
 A small Playwright-compatible selector subset is also accepted: `css=...`,
 terminal `:has-text("...")` and `:text-is("...")`, `>> nth=N` after a CSS,
 text, or href selector (`N` is `-1` or non-negative), plus
-`loc=role:...[name*="..."]` for accessible-name substrings. Other Playwright
-selector syntax is not supported.
+`loc=role:...[name*="..."]` for accessible-name substrings.
 
 When a selector identifies a wrapper, `focus()` and `press()` may use its
 interactive ancestor or unique editable descendant; `fill()` and
@@ -526,14 +524,19 @@ given (zenius fills no saved ones), a code from their phone or an
 authenticator app, a passkey, or an account not known to be theirs;
 `irreversible`: paying, or sharing beyond their own accounts; `human_check`: a
 CAPTCHA or other human check; `other`: a manual step), call
-`await task.handOff({ message, reason })`, end the round and say what to do,
-leaving `zenius wait <id>` running in the background if your harness tells
-you when it exits. Do not guess credentials or work around it silently.
+`await task.handOff({ message, reason })` and say what to do. Do not guess
+credentials or work around it silently.
 `handOff()` badges the Agents Space and shows your `message` in your tab until
 they press Resume agent. Make that tab the site's own page: `handOff()`
 refuses one your code made (`data:`, `blob:`, a blank popup it filled) with
 `ZEN_HANDOFF_REFUSED`. By default nothing notifies the user outside the
 browser.
+
+Then wait for Resume agent. In Claude Code, run `zenius wait <id>` in the
+background and end your turn. Elsewhere (Codex, agy), keep your turn until
+`zenius wait <id> --timeout 900` exits, polling a Codex session with
+`write_stdin` and no input. On exit 4, end your turn and ask the user to send a
+message once they've pressed Resume agent.
 
 If the user's step shows a secret (an API key, a token, a recovery code), pass
 `secret: true`: zenius empties the tab at Resume. Never reopen it to read it;
@@ -552,10 +555,8 @@ const task = await takeOverTaskSpace(7);
 const userPage = task.userPage();
 ```
 
-Within 10 s of the user's last input in the task's tabs, `takeOverTaskSpace()`
-fails with `error.retryAfterMs`: wait that long, then retry once. On a step you
-or the user marked secret, it fails with `error.secret` until their Resume
-agent: start `zenius wait <id>`.
+On a step you or the user marked secret, `takeOverTaskSpace()` fails with
+`error.secret` until their Resume agent: wait for it as above.
 
 Adopt `userPage` if it is unmanaged. After a hand back, your page code's
 sandbox is gone, with its globals, listeners, timers and workers. Each page is

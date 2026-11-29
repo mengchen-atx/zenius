@@ -1,5 +1,16 @@
-// The MCP server's limits (mcp.ts), on their own so that the docs it serves
-// (docs.ts) can state them without importing the server.
+// The MCP server's limits (mcp.ts), and the bound the CLI's guidance gives a
+// held turn, on their own so that the docs (docs.ts) and the guidance
+// (errors.ts) can state them without importing the server.
+
+/**
+ * How long an agent whose host doesn't tell it when a background command
+ * exits (Codex, agy) keeps its turn on `zenius wait <id> --timeout`, in
+ * seconds (skill/guide.md, "User control"; issue #5). A present user's step
+ * takes minutes. Past this, the open turn's polls only grow the agent's
+ * context, while a user who stepped away pays one message: the agent ends its
+ * turn and asks for one after Resume agent.
+ */
+export const HELD_TURN_WAIT_S = 15 * 60;
 
 /** What read_page returns at most: a client shows about 25k tokens of a result. */
 export const MAX_SNAPSHOT_CHARS = 60_000;

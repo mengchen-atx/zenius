@@ -18,6 +18,7 @@ import { readFolders, UPLOAD_LIMIT_BYTES, UPLOAD_LIMIT_FILES, writeFolders } fro
 import { defaultEntries, formatEntry } from "./help.ts";
 import {
   CALL_MARGIN_S,
+  HELD_TURN_WAIT_S,
   MAX_RESULT_CHARS,
   MAX_SNAPSHOT_CHARS,
   REPORT_CALL_S,
@@ -313,7 +314,7 @@ function limitsBody(): string {
     `- Actions such as page.click() and page.fill(): ${duration(L.action.value)} for the element to become usable. A selector that matches nothing on an idle page fails sooner.`,
     `- page.fetch(): ${duration(L.fetch.value)}.`,
     `- task.waitForControl(): ${duration(L.control.value)}.`,
-    `- zenius wait: until the user gives the task back, unless --timeout sets a limit, at most ${duration(MAX_USER_WAIT_S * 1000)}.`,
+    `- zenius wait: until the user gives the task back, unless --timeout sets a limit, at most ${duration(MAX_USER_WAIT_S * 1000)}. An agent whose host doesn't tell it when a background command exits (Codex, agy) keeps its turn on it with --timeout ${HELD_TURN_WAIT_S}, ${duration(HELD_TURN_WAIT_S * 1000)}.`,
     "",
     "## A task",
     "",

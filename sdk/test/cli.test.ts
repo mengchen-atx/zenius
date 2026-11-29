@@ -170,9 +170,10 @@ await task.page("p1").click("#missing");`);
     const result = await run(`console.log("business row");
 const task = await taskSpace(${space.id});
 try { await task.page("p1").click("#go"); } catch (error) { console.log("caught", error.code); }
-console.log("after");`);
+console.log("script went on");`);
     assert.equal(result.code, 0);
-    assert.doesNotMatch(result.stdout, /business row|caught|after/);
+    // The guidance's own words don't hold these (it says "after", for one).
+    assert.doesNotMatch(result.stdout, /business row|caught|script went on/);
     assert.match(result.stdout, /^Control of this task space is with the user/);
     assert.equal(result.stdout.match(/Control of this task space/g)?.length, 1);
   });
@@ -197,9 +198,9 @@ console.log("after");`);
     other.resumeOnWait = true;
     const result = await run(`try { await (await taskSpace(${held.id})).page("p1").click("#go"); } catch {}
 await (await taskSpace(${other.id})).waitForControl();
-console.log("after");`);
+console.log("script went on");`);
     assert.equal(result.code, 0, result.stderr);
-    assert.doesNotMatch(result.stdout, /after/);
+    assert.doesNotMatch(result.stdout, /script went on/);
     assert.match(result.stdout, /^Control of this task space is with the user/);
   });
 
