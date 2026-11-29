@@ -4668,8 +4668,10 @@ the tab.
     otherwise, brand check included.
   - A top document gets one trusted focus (document, then window) from a
     runnable after its `DOMContentLoaded`, so the page's own
-    `DOMContentLoaded` listeners can hear it. `focus#start` sends one to the
-    tab's top document as the task turns emulation on.
+    `DOMContentLoaded` listeners can hear it, and again after each restore
+    from the cache (a persisted `pageshow`), where a page may disarm.
+    `focus#start` sends one to the tab's top document as the task turns
+    emulation on.
   - The shield: capture listeners on each document's window, added before
     the page's, stop the trusted blur and `visibilitychange` to hidden aimed
     at the window or the document. Blurs at elements pass: zenius's own
@@ -4694,7 +4696,8 @@ the tab.
   own exemption, `AsyncTabSwitcher.prototype.shouldDeactivateDocShell`
   (print preview, split view, Picture-in-Picture, Zen's glance), while some
   task emulates, and puts the original back after.
-- **Not stealth.** The engine's own checks stay real (fullscreen, pointer
+- **Not stealth.** The engine's own checks stay real (WebAuthn's, which
+  answers only the active tab of the active window, fullscreen, pointer
   lock, a service worker's `WindowClient.focused`), CSS `:focus` doesn't
   match, and a focus that no input came before can be told. A passkey
   request still hands the task to the user (the UI's passkey guard), and
@@ -4703,8 +4706,10 @@ the tab.
   without the switch, both worlds, a fresh realm's borrowed function,
   frames, each kind of grant page and the marks' end, the hold and the hand
   back's note, the user's glance, the shield's stop of a trusted blur, a
-  passkey request's hand-off, the challenge hosts, and nothing left after
-  the task (the switcher's original back, the key empty).
+  restore from the cache, a passkey request's hand-off (from a fresh frame's
+  own get() too), WebAuthn's own check against a virtual authenticator, the
+  challenge hosts, and nothing left after the task (the switcher's original
+  back, the key empty).
 
 ## Testing
 

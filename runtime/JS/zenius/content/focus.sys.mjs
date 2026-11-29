@@ -7,8 +7,9 @@
 //   document, and in a frame only while the tab's focus is in it or below
 //   (Playwright's rule), in every realm of the tab's documents in this
 //   process, the agent's worlds included;
-// - each top document gets one trusted focus once it's parsed, and the
-//   tab's top document gets one when the task turns emulation on;
+// - each top document gets one trusted focus once it's parsed and at each
+//   restore from the cache, and the tab's top document gets one when the
+//   task turns emulation on;
 // - the page never hears the real blur, or a visibilitychange to hidden,
 //   which it would when the user looks at the tab and leaves it. The parent
 //   keeps the tab shown to its pages meanwhile (modules/focus.sys.mjs).
@@ -255,6 +256,28 @@ export function installFocusEmulation(actor) {
           return;
         }
         focused.add(d);
+        Services.tm.dispatchToMainThread(() => {
+          try {
+            if (win.document === d) {
+              sendFocus(win);
+            }
+          } catch {}
+        });
+      },
+      { mozSystemGroup: true }
+    );
+    // A restore from the cache runs the page again with no DOMContentLoaded,
+    // and a page may disarm at that pageshow and wait for a focus, as a
+    // focused tab's page gets one. Top documents only: a src-less frame's
+    // pageshow fires inside append(), where a listener would take a page
+    // stop's interrupt.
+    win.addEventListener(
+      "pageshow",
+      e => {
+        const d = win.document;
+        if (!e.persisted || e.target !== d) {
+          return;
+        }
         Services.tm.dispatchToMainThread(() => {
           try {
             if (win.document === d) {

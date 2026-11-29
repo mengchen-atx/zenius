@@ -6,6 +6,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { setup } from "./lib.mjs";
 
 let env;
@@ -40,6 +41,7 @@ addEventListener("focus", e => { if (e.target === window) { log.push("focus:" + 
 addEventListener("blur", e => { if (e.target === window) { log.push("blur:" + e.isTrusted); stop("blur"); } }, true);
 document.addEventListener("blur", e => { if (e.target === document) log.push("docblur:" + e.isTrusted); });
 document.addEventListener("visibilitychange", () => { log.push("vis:" + document.visibilityState); if (document.hidden) stop("hidden"); });
+addEventListener("pageshow", e => { if (e.persisted) { log.push("pageshow:persisted"); stop("cache"); } });
 window.probe = () => ({ hasFocus: document.hasFocus(), visibility: document.visibilityState, enabled: !b.disabled, log: log.join(",") });
 </script>`;
 
@@ -51,8 +53,11 @@ before(async () => {
   env = await setup();
   server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://x");
+    // no-store keeps a page out of the back-forward cache: the cache's
+    // pages, /bf/*, go without it.
     const send = body => {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      const cached = url.pathname.startsWith("/bf/");
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", ...(cached ? {} : { "cache-control": "no-store" }) });
       res.end(body);
     };
     const redirect = to => {
@@ -347,6 +352,108 @@ test("G3: a passkey request still waits for the user: it hands the task over, an
     // is refused, never answered, and the hand back says emulation is off.
     const back = await env.call("spaces.takeOver", { space: page.space });
     assert.equal(back.focusEmulationOff, true);
+    await until(async () => (await pageValue(page, "window.__passkey")) !== "pending", "the request's end");
+    assert.equal(await pageValue(page, "window.__passkey"), "NotAllowedError");
+  });
+});
+
+test("a page restored from the cache gets its focus again, as at its load", async () => {
+  await env.inSpace("focus cache", async page => {
+    await emulate(page, true);
+    await page.goto(`${base}/bf/gate`, { waitUntil: "load" });
+    await sleep(900);
+    assert.equal((await probe(page)).enabled, true);
+    await page.goto(`${base}/bf/next`, { waitUntil: "load" });
+    // zenius has no page.goBack: the page goes back itself, as a back
+    // link's history.back() does.
+    await env.call("dev.evalContent", { ...page.P, code: "history.back(); return true;" });
+    await until(async () => (await page.call("page.url")) === `${base}/bf/gate`, "the way back");
+    await sleep(900);
+    const seen = await probe(page);
+    const log = seen.log.split(",");
+    const restored = log.slice(log.lastIndexOf("pageshow:persisted"));
+    assert.equal(restored[0], "pageshow:persisted", `restored from the cache: ${seen.log}`);
+    assert.ok(restored.includes("focus:true") && restored.at(-1) === "enabled", seen.log);
+    assert.equal(seen.enabled, true, seen.log);
+  });
+});
+
+test("G3: the engine's own check still sees a background tab: a native passkey call there fails at once, with no hand-off", async () => {
+  // A wrong pass would come back as a credential: the virtual authenticator
+  // answers, and holds one for the site for get().
+  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const cred = {
+    id: randomBytes(16).toString("base64url"),
+    key: privateKey.export({ format: "der", type: "pkcs8" }).toString("base64url"),
+    user: randomBytes(16).toString("base64url"),
+  };
+  await env.inSpace("focus webauthn", async page => {
+    // localhost: an IP address is no relying party.
+    await page.goto(`${cross}/gate`, { waitUntil: "load" });
+    await emulate(page, true);
+    assert.equal((await probe(page)).hasFocus, true);
+    const out = await env.chrome(
+      `const ws = Cc["@mozilla.org/webauthn/service;1"].getService(Ci.nsIWebAuthnService);
+       let auth = null;
+       try {
+         // In the try: the prefs go back even if the authenticator fails, as
+         // the suite's Zen is shared.
+         Services.prefs.setBoolPref("security.webauth.webauthn_enable_softtoken", true);
+         Services.prefs.setBoolPref("security.webauth.webauthn_enable_usbtoken", false);
+         auth = ws.addVirtualAuthenticator("ctap2", "internal", true, true, true, true);
+         ws.addCredential(auth, arg.cred.id, true, "localhost", arg.cred.key, arg.cred.user, 0);
+         const bc = ctx.resolvePage(arg.P).browsingContext;
+         // Privileged code's navigator.credentials is the native, through
+         // the Xray: the page's passkey guard isn't in the way.
+         const call = code => service.content(bc, "dev#evalContent", { privileged: true, arg: arg.cred.id, code: \`
+           const bytes = s => Uint8Array.from(window.atob(s.replace(/-/g, "+").replace(/_/g, "/")), ch => ch.charCodeAt(0));
+           const t0 = Date.now();
+           try {
+             await \${code};
+             return { outcome: "resolved", ms: Date.now() - t0 };
+           } catch (e) {
+             return { outcome: e.name, ms: Date.now() - t0 };
+           }\` });
+         return {
+           create: await call(\`window.navigator.credentials.create({ publicKey: { challenge: new Uint8Array(32), rp: { name: "zenius" },
+             user: { id: new Uint8Array(16), name: "agent", displayName: "agent" }, pubKeyCredParams: [{ type: "public-key", alg: -7 }], timeout: 4000 } })\`),
+           get: await call(\`window.navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32), rpId: "localhost",
+             allowCredentials: [{ type: "public-key", id: bytes(arg) }], timeout: 4000 } })\`),
+           ownership: ctx.spaces.get(arg.P.space).ownership,
+         };
+       } finally {
+         if (auth !== null) ws.removeVirtualAuthenticator(auth);
+         Services.prefs.clearUserPref("security.webauth.webauthn_enable_softtoken");
+         Services.prefs.clearUserPref("security.webauth.webauthn_enable_usbtoken");
+       }`,
+      { P: page.P, cred }
+    );
+    for (const what of ["create", "get"]) {
+      assert.equal(out[what].outcome, "NotAllowedError", `${what}: ${JSON.stringify(out[what])}`);
+      assert.ok(out[what].ms < 1000, `${what} took ${out[what].ms} ms`);
+    }
+    assert.equal(out.ownership, "agent", "no hand-off");
+    assert.equal((await spaceOf(page.space)).ownership, "agent");
+  });
+});
+
+test("G3: a page-made frame's own get(), called with the top's container, hands the task over as the top's does", async () => {
+  await env.inSpace("focus fresh passkey", async page => {
+    await page.goto(`${base}/gate`, { waitUntil: "load" });
+    await emulate(page, true);
+    await env.call("dev.evalContent", {
+      ...page.P,
+      code: `window.__passkey = "pending";
+             const f = document.createElement("iframe");
+             document.body.append(f);
+             const get = f.contentWindow.CredentialsContainer.prototype.get;
+             get.call(navigator.credentials, { publicKey: { challenge: new Uint8Array(32), timeout: 4000 } })
+               .then(() => { window.__passkey = "resolved"; }, e => { window.__passkey = e.name; });
+             return true;`,
+    });
+    await until(async () => (await spaceOf(page.space)).reason === "permission_prompt", "the hold for the passkey");
+    assert.equal((await focusState(page)).applies, false, "the user's hold has the real answer");
+    await env.call("spaces.takeOver", { space: page.space });
     await until(async () => (await pageValue(page, "window.__passkey")) !== "pending", "the request's end");
     assert.equal(await pageValue(page, "window.__passkey"), "NotAllowedError");
   });

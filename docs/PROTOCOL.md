@@ -176,8 +176,8 @@ some keep a control disabled until they have focus. While a task has
   document, and in a frame only while the tab's focus is in it or below
   (Playwright's rule), for the page's own scripts and the agent's alike.
 - Each top document gets one trusted `focus` event, at the document and
-  then the window, once it's parsed, and the task's pages get one as
-  emulation turns on.
+  then the window, once it's parsed and at each restore from the cache, and
+  the task's pages get one as emulation turns on.
 - When the user looks at the tab and leaves it, the page hears no blur and
   no `visibilitychange` to hidden, and its `visibilityState` stays
   `visible`.
@@ -196,12 +196,12 @@ Some pages keep the real answer:
   challenges.
 
 Known limits: a frame in another process than its top document keeps the
-real answer, and so do the browser's own focus checks: fullscreen and
-pointer lock, and a service worker's `WindowClient.focused`. A passkey
-request still puts the Space under user control ("Notifications and
-passkeys in agent tabs", below), and the user's hold has the real answer.
-CSS `:focus` doesn't match in such a tab. It's for compatibility, not
-stealth: a page that looks can tell.
+real answer, and so do the browser's own focus checks: WebAuthn's,
+fullscreen and pointer lock, and a service worker's `WindowClient.focused`.
+A passkey request still puts the Space under user control ("Notifications
+and passkeys in agent tabs", below), and the user's hold has the real
+answer. CSS `:focus` doesn't match in such a tab. It's for compatibility,
+not stealth: a page that looks can tell.
 
 The hand-off (the core): the page the
 user will hold is held first (the observe layer's guards keep everything else

@@ -1185,7 +1185,7 @@ const TOOLS: Tool[] = [
           type: "string",
           enum: [...HAND_OFF_REASONS],
           description:
-            "Why the step is the user's: sign_in (a sign-in only the user can finish: a password you weren't given, a code from their phone or an authenticator app, a passkey, or an account not known to be theirs), irreversible (paying, sharing with anyone but the user's own accounts, sending a message or post as the user, deleting, or changing account or security settings), human_check (a captcha or another check only a person can pass), or other.",
+            "Why the step is the user's: sign_in (a sign-in only the user can finish: a password you weren't given, a code from their phone or an authenticator app, a passkey, an account not known to be theirs, or a page asking them to grant an app access to their account), irreversible (paying, sharing with anyone but the user's own accounts, sending a message or post as the user, deleting, or changing account or security settings), human_check (a captcha or another check only a person can pass), or other.",
         },
         secret: {
           type: "boolean",
