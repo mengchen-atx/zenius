@@ -35,7 +35,9 @@ const FILL_VERIFICATION_ATTEMPTS = 5;
 const FILL_VERIFICATION_INTERVAL_MS = 50;
 
 function transient(message, data = {}) {
-  const reason = R.reasonOf(message);
+  // A reason the blocker set wins over a match over the message, which may
+  // quote the page (coveredAt).
+  const reason = data.reason ?? R.reasonOf(message);
   return new ZenError(reason ? "ZEN_NOT_ACTIONABLE" : "ZEN_TIMEOUT", message, {
     ...(reason ? { reason } : {}),
     ...data,

@@ -480,7 +480,10 @@ export function pointerEventsOffAt(el) {
  * "cover" would close the element's own dialog, and no point of it, forced
  * or not, gets the event.
  *
- * @returns {{text: string, data: {cover: string, position: {x: number, y: number}, end?: string, noPointerEvents?: string}}}
+ * Its `data.reason` is its own: the text quotes the page (a dialog's name,
+ * ids, an href), which a match over the text could take for another reason.
+ *
+ * @returns {{text: string, data: {reason: "covered"|"no_pointer_events", cover: string, position: {x: number, y: number}, end?: string, noPointerEvents?: string}}}
  */
 export function coveredAt(el, point, interceptor, end) {
   const rect = el.getBoundingClientRect();
@@ -495,14 +498,14 @@ export function coveredAt(el, point, interceptor, end) {
         `${which} takes no pointer events: the page set pointer-events: none on ${off === el ? "it" : `its ancestor ${source}`},` +
         ` so input at its point (${position.x}, ${position.y}) from its top left reaches ${cover};` +
         ` ${which} is ${Math.round(rect.width)} x ${Math.round(rect.height)}`,
-      data: { cover, position, noPointerEvents: source, ...(end ? { end } : {}) },
+      data: { reason: "no_pointer_events", cover, position, noPointerEvents: source, ...(end ? { end } : {}) },
     };
   }
   return {
     text:
       `${cover} intercepts pointer events at ${which}'s point (${position.x}, ${position.y}) from its top left;` +
       ` ${which} is ${Math.round(rect.width)} x ${Math.round(rect.height)}`,
-    data: { cover, position, ...(end ? { end } : {}) },
+    data: { reason: "covered", cover, position, ...(end ? { end } : {}) },
   };
 }
 

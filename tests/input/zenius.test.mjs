@@ -4083,3 +4083,39 @@ test("a target the page cut off from the pointer says so: pointer-events none on
   await page.click("#pcopy");
   assert.ok((await clicks()).includes("pcopy"), "the click reaches the button");
 });
+
+test("a page's words in a cover's name never change the reason: a covered target stays covered", async () => {
+  const page = await homePage();
+  await page.evaluate(() => {
+    // A name that holds another reason's words: a match over the message
+    // would read "disabled" here.
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<button id="rtarget" style="position:fixed;left:100px;top:100px;width:200px;height:80px;z-index:5;border:0;padding:0">Pay</button>
+       <div role="dialog" aria-label="Your card is disabled" style="position:fixed;left:80px;top:80px;width:260px;height:140px;z-index:10;background:#fff"></div>`
+    );
+  });
+  const covered = await page.click("#rtarget", { timeout: 500 }).then(() => null, e => e);
+  assert.equal(covered?.code, "ZEN_NOT_ACTIONABLE", covered?.message);
+  assert.match(covered.message, /dialog "Your card is disabled" intercepts pointer events/);
+  assert.equal(covered.data.reason, "covered");
+  assert.equal(covered.data.focusHint, undefined, "no disabled control's hint");
+});
+
+test("a page's words in the name of the ancestor that set pointer-events: none never change the reason", async () => {
+  const page = await homePage();
+  await page.evaluate(() => {
+    // A role is a token list, quoted as written: a match over the message
+    // would read "detached" here.
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<div id="roff" role="row is not connected" style="pointer-events:none;position:fixed;left:100px;top:300px">
+         <button id="rinner" style="width:120px;height:40px;border:0;padding:0">Copy</button>
+       </div>`
+    );
+  });
+  const off = await page.click("#rinner", { timeout: 500 }).then(() => null, e => e);
+  assert.equal(off?.code, "ZEN_NOT_ACTIONABLE", off?.message);
+  assert.match(off.message, /pointer-events: none on its ancestor <div id="roff" role="row is not connected">/);
+  assert.equal(off.data.reason, "no_pointer_events");
+});

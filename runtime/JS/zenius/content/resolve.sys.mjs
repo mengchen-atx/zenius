@@ -717,7 +717,11 @@ const REASONS = [
   [/hidden or inert|zero-sized|display: none|visibility: hidden|no actionable point|not visible/, "hidden"],
 ];
 
-/** ZEN_NOT_ACTIONABLE's data.reason for an Ego blocker text. */
+/**
+ * ZEN_NOT_ACTIONABLE's data.reason for an Ego blocker text: for a text of
+ * zenius's own words only. A blocker whose text quotes the page sets its
+ * reason in its data (coveredAt), which wins.
+ */
 export function reasonOf(text) {
   return REASONS.find(([re]) => re.test(text))?.[1];
 }
@@ -729,7 +733,7 @@ export function notFoundError(target) {
 /** `blockerData`: the blocker's own, such as a covered point's cover, position and end. */
 export function noneActionableError(target, total, blocker, blockerData) {
   const data = { matches: total, ...blockerData, transient: true };
-  const reason = blocker ? reasonOf(blocker) : undefined;
+  const reason = blockerData?.reason ?? (blocker ? reasonOf(blocker) : undefined);
   if (reason) {
     data.reason = reason;
   }
