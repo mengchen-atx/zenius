@@ -39,6 +39,19 @@ export const HELD_PAGES_KEY = "zenius:heldPages";
  */
 export const GUARD_ACTORS_KEY = "zenius:guardActors";
 
+/**
+ * The tabs whose task has focus emulation on (browserIds;
+ * spaces.emulateFocus), while the agent drives it: content/focus.sys.mjs.
+ */
+export const FOCUS_EMULATION_KEY = "zenius:focusEmulationBrowserIds";
+/**
+ * Each task tab's marked origins (browserId → [origin]): the origins of the
+ * authorization requests its top-level loads went through, kept until a top
+ * document on another origin loads (G1, observe/grantpages.sys.mjs). A top
+ * document on a marked origin keeps the real focus state.
+ */
+export const GRANT_MARKS_KEY = "zenius:grantMarks";
+
 /** Does the parent say the agent drives this tab right now? */
 export function isAgentDriven(browsingContext) {
   try {

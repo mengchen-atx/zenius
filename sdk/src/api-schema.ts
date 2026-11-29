@@ -127,7 +127,7 @@ export const API_SCHEMA: readonly ApiEntry[] = [
     name: "TaskSpace.handBack",
     signature: "task.handBack",
     summary:
-      'How the user handed control back, as takeOverTaskSpace() or waitForControl() reported it, once: reloaded lists the Pages zenius loaded afresh meanwhile, so look at them again; blanked lists the Pages it emptied after a handOff({ secret: true }), so don\'t load them again to read them, and ask the user for what you need; openerCut true when a sign-in popup lost its link to your Page during the hold, so start the sign-in again without a hand-off; else undefined.',
+      'How the user handed control back, as takeOverTaskSpace() or waitForControl() reported it, once: reloaded lists the Pages zenius loaded afresh meanwhile, so look at them again; blanked lists the Pages it emptied after a handOff({ secret: true }), so don\'t load them again to read them, and ask the user for what you need; openerCut true when a sign-in popup lost its link to your Page during the hold, so start the sign-in again without a hand-off; focusEmulationOff true when the hold turned focus emulation off, so call emulateFocus() again if a page still needs it; else undefined.',
   },
   {
     name: "TaskSpace.pages",
@@ -193,6 +193,12 @@ export const API_SCHEMA: readonly ApiEntry[] = [
       account: option("nonEmptyString", "The account the user's tabs use there, as the site shows it, such as their email: one line of at most 254 characters."),
       restored: option("boolean", "True, with site and no account, once the site is back on the account you noted."),
     },
+  },
+  {
+    name: "TaskSpace.emulateFocus",
+    signature: "await task.emulateFocus(enabled?)",
+    summary:
+      "Have the task's pages act as if their tab had focus while you drive them: document.hasFocus() answers true, each page gets a focus event, and no blur when the user glances at the tab. For a page that keeps a control disabled until its tab has focus. emulateFocus(false) turns it off, and so do a hand-off, the user's takeover and the task's end (handBack.focusEmulationOff). A page asking the user to grant an app access, or a device sign-in page, keeps the real answer: hand that step off.",
   },
   {
     name: "TaskSpace.finish",

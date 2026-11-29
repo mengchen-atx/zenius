@@ -48,6 +48,7 @@ import {
 import {
   AGENT_BROWSERS_KEY,
   AGENT_CODE_DOCS_KEY,
+  FOCUS_EMULATION_KEY,
   GUARD_ACTORS_KEY,
   KEPT_BROWSERS_KEY,
   TASK_BROWSERS_KEY,
@@ -112,6 +113,8 @@ ChromeUtils.defineESModuleGetters(lazy, {
   snapshotKept: "chrome://userscripts/content/zenius/input/handback.sys.mjs",
   typedSecretsIn: "chrome://userscripts/content/zenius/input/handback.sys.mjs",
   capturing: "chrome://userscripts/content/zenius/observe/capture.sys.mjs",
+  // Focus emulation's parent half loads with the first task that turns it on (I4).
+  keepShown: "chrome://userscripts/content/zenius/modules/focus.sys.mjs",
 });
 
 /** @type {object|null|undefined} the observe layer's isolated world once loaded; null if it isn't there */
@@ -253,6 +256,8 @@ class Service {
   #notePageCall = undefined;
   /** the input layer's step ring (input/steps.sys.mjs), null without it. */
   #steps = undefined;
+  /** Whether some task's tabs emulated focus at the last publishAgentBrowsers. */
+  #focusShown = false;
   /** browserIds last published as agent task pages (publishAgentBrowsers). */
   #taskBrowserIds = new Set();
   /** Have the parent backstops loaded (modules/backstops.sys.mjs)? */
@@ -730,6 +735,8 @@ class Service {
   publishAgentBrowsers() {
     const ids = new Set();
     const taskIds = new Set();
+    // The pages of the tasks that emulate focus (spaces.emulateFocus), while the agent drives them.
+    const focusIds = new Set();
     const joined = [];
     // Unloaded since a restart too: their browser has no browserId yet.
     const pageTabs = [];
@@ -747,6 +754,9 @@ class Service {
           taskIds.add(id);
           if (space.ownership === "agent") {
             ids.add(id);
+            if (space.focusEmulation) {
+              focusIds.add(id);
+            }
           }
           if (!this.#taskBrowserIds.has(id)) {
             joined.push(tab);
@@ -763,7 +773,12 @@ class Service {
     Services.ppmm.sharedData.set(AGENT_BROWSERS_KEY, ids);
     Services.ppmm.sharedData.set(TASK_BROWSERS_KEY, taskIds);
     Services.ppmm.sharedData.set(KEPT_BROWSERS_KEY, this.#keptBrowserIds());
+    Services.ppmm.sharedData.set(FOCUS_EMULATION_KEY, focusIds);
     Services.ppmm.sharedData.flush();
+    if (focusIds.size || this.#focusShown) {
+      this.#focusShown = focusIds.size > 0;
+      lazy.keepShown(focusIds);
+    }
     // Before a new page's first load, as the guards: the task's pages write
     // none of the user's history, and those that left write it again.
     if (pageTabs.length || this.#historyLoaded) {

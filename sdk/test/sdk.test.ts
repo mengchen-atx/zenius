@@ -405,6 +405,38 @@ describe("globals", () => {
       await waiting.waitForControl({ timeout: 1000 });
       assert.deepEqual(waiting.handBack, { blanked: ["p1", "p4"] });
     }));
+
+  it("emulateFocus() turns focus emulation on and off, and the hand back after a hold says it's off, once", () =>
+    withMock(async ({ mock }) => {
+      const task = await taskSpace("focus");
+      const space = mock.spaces.get(task.id)!;
+      await task.emulateFocus();
+      assert.equal(mock.requests.at(-1)?.method, "spaces.emulateFocus");
+      assert.deepEqual(mock.requests.at(-1)?.params, { space: task.id, enabled: true });
+      assert.equal(space.focusEmulation, true);
+      await task.emulateFocus(false);
+      assert.deepEqual(mock.requests.at(-1)?.params, { space: task.id, enabled: false });
+      assert.equal(space.focusEmulation, false);
+      const sent = mock.requests.length;
+      await assert.rejects(task.emulateFocus("yes" as never), (e: unknown) => e instanceof TypeError && /task\.emulateFocus takes true or false/.test(e.message));
+      assert.equal(mock.requests.length, sent, "a wrong argument doesn't reach Zen");
+
+      await task.emulateFocus();
+      await task.handOff({ message: "Approve the app" });
+      await assert.rejects(task.emulateFocus(), (e: unknown) => e instanceof ZeniusError && e.code === "ZEN_TASK_SPACE_USER_IN_CONTROL");
+      space.resumeOnWait = true;
+      await task.waitForControl({ timeout: 1000 });
+      assert.deepEqual(task.handBack, { focusEmulationOff: true });
+      assert.equal((await takeOverTaskSpace(space.id)).handBack, undefined, "reported once");
+
+      // A takeover reads it too; only true is the flag.
+      space.ownership = "agentDelegatedToUser";
+      space.handBackFocusEmulationOff = true;
+      assert.deepEqual((await takeOverTaskSpace(space.id)).handBack, { focusEmulationOff: true });
+      space.ownership = "agentDelegatedToUser";
+      space.handBackFocusEmulationOff = "yes";
+      assert.equal((await takeOverTaskSpace(space.id)).handBack, undefined);
+    }));
 });
 
 describe("TaskSpace", () => {

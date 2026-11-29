@@ -37,13 +37,12 @@ console.log(await page.snapshot());
 EOF
 ```
 
-When a sandbox blocks heredoc input, use `zenius nodejs -e '<code>'`, with
-double quotes for JavaScript strings and shell quoting for any single quote
-inside.
+If a sandbox blocks heredocs, use `zenius nodejs -e '<code>'`, with
+double-quoted JavaScript strings.
 
 The script runs in Node.js, not in the web Page: zenius's helpers and Node.js
-APIs work there; Page globals such as `window`, `document` and `location`
-don't. Put browser-side JavaScript inside `page.evaluate()`. Don't
+APIs work there; Page globals such as `window` and `document` don't. Put
+browser-side JavaScript inside `page.evaluate()`. Don't
 import Playwright or launch another browser.
 
 It runs as an ES module body with top-level `await`, in a new Node.js process
@@ -66,10 +65,9 @@ messages as `Runtime.consoleAPICalled` events with no CDP setup.
 
 Only these pointer actions take a `label` option: `click()`,
 `dblclick()`, `hover()`, `dragAndDrop()`, `mouse.click()`, `mouse.move()`, and
-`mouse.wheel()`. Pass a concise 3-6 word description; it appears next to your
-cursor when the user watches your Page. The `label` in
-`selectOption(selector, { label })` is different: it selects the option whose
-visible text matches.
+`mouse.wheel()`. Pass a 3-6 word description; it appears next to your
+cursor when the user watches your Page. `selectOption()`'s `label` instead
+picks the option by its visible text.
 
 When the user explicitly asks for zenius or Zen, start with a real browser
 command and diagnose the CLI or installation only if it fails.
@@ -100,7 +98,7 @@ Supported TaskSpace API:
 - Pages: `await task.pages()`, `await task.tabs()`, `newPage()`,
   `adopt(page, { as? })`, `release(label)`
 - Control: `waitForControl(options)`, `handOff()`, `noteAccount()`,
-  `finish({ keep })`
+  `emulateFocus()`, `finish({ keep })`
 
 Pages get permanent labels such as `p1` and `p2`; prefer them to custom
 `{ as }` values. Reuse or close Pages as the task proceeds; the runtime says
@@ -149,8 +147,8 @@ Page API:
 
 `goto()` and `reload()` stop a navigation that hasn't committed by their
 timeout, so the Page stays usable on its previous document; retry with a longer
-timeout. Any other call on a Page with a pending navigation (after a link
-click, say) waits a bounded period, then stops it, leaving the Page on its
+timeout. Any other call on a Page with a pending navigation waits a bounded
+period, then stops it, leaving the Page on its
 previous document, and fails with `ZEN_PAGE_UNRESPONSIVE` (`evaluate()`:
 `ZEN_PAGE_EVALUATION_TIMED_OUT` with `stopped`), saying how to load it.
 
@@ -183,8 +181,7 @@ comes later. A snapshot shows the current moment, without waiting for the page
 to settle, and only the viewport; `page.snapshot({ scope: "full_page" })` shows
 the rest. A snapshot of a longer document ends with a
 `[more content below the viewport: ...]` line: those nodes are omitted, not
-absent, so scroll or use `full_page` before concluding that a result below the
-fold didn't appear.
+absent, so scroll or use `full_page` before concluding it isn't there.
 
 The viewport snapshot includes visible iframes; to focus on one, reuse the ref
 on its `iframe` line:
@@ -238,6 +235,10 @@ interactive ancestor or unique editable descendant; `fill()` and
 view, by wheel input or else programmatically, so don't pre-scroll just to
 make a DOM target actionable.
 
+If a control stays disabled until the tab has focus, call
+`await task.emulateFocus()`; on a page asking the user to grant access, hand
+off instead.
+
 Snapshot node names are accessibility roles. A button that shows no text, such
 as an icon button, is listed with its accessible name (its hidden label, else
 its `title`), the name `loc=role:` matches. Use a ref now, or `loc=...` to
@@ -286,8 +287,7 @@ needs structured content, `text` being the plain-text fallback.
 
 In rich-text editors and editable grids, validate a small edit before
 repeating it at scale. Canvas-backed editors may show nothing through DOM text
-or selectors: verify with a screenshot or an application-specific visible
-state.
+or selectors: verify with a screenshot.
 
 If `page.screenshot()` fails while `page.evaluate()` still works, retry at
 most once. For a canvas, read its pixels through `page.evaluate()` with
@@ -560,7 +560,8 @@ agent: start `zenius wait <id>`.
 Adopt `userPage` if it is unmanaged. After a hand back, your page code's
 sandbox is gone, with its globals, listeners, timers and workers. Each page is
 as the user left it, minus any password, card or code they typed, unless
-`task.handBack` lists it in `reloaded` (look again) or `blanked`. Use
+`task.handBack` lists it in `reloaded` (look again) or `blanked`. A hold
+turns `emulateFocus()` off. Use
 `waitForControl()` only when the current script must wait in place.
 
 User-created and unknown-origin tabs are protected: while any remain,

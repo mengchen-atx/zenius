@@ -1144,6 +1144,7 @@ const TOOLS: Tool[] = [
           ...(blanked.length
             ? [`zenius cleared ${blanked.join(", ")}, which showed the user a secret: ${blanked.length === 1 ? "it shows" : "they show"} about:blank now. Don't go back to that page; ask the user for anything you need from it.`]
             : []),
+          ...(session.task.handBack?.focusEmulationOff ? ["Focus emulation is off again: call emulate_focus if a page still needs it."] : []),
         ].join("\n");
       }
       if (args.downloads) {
@@ -1207,6 +1208,28 @@ const TOOLS: Tool[] = [
         "Zen shows the user your message, and the task is theirs until they press Resume agent. Call wait with user: true to wait for that.",
         ...(secret ? ["When they resume, zenius clears that tab first: ask the user for anything you need from what it showed."] : []),
       ].join(" ");
+    },
+  },
+  {
+    name: "emulate_focus",
+    title: "Emulate focus",
+    description:
+      "Have the task's pages act as if their tab had focus while you drive them, for a page that keeps a control disabled until it has focus; it stays on until you turn it off with enabled: false, the user takes the task or the task ends, and a page asking the user to grant an app access to their account, or a device sign-in page, keeps the real answer, so hand that step off.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        enabled: { type: "boolean", description: "False turns it off; it turns on if left out." },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    step: (args) => (args.enabled === false ? "Turn off focus emulation" : "Turn on focus emulation"),
+    run: async (args, session) => {
+      if (args.enabled !== undefined && typeof args.enabled !== "boolean") throw new CallError("enabled must be true or false");
+      const enabled = args.enabled !== false;
+      await session.task.emulateFocus(enabled);
+      return enabled
+        ? "Focus emulation is on: the task's pages act as if their tab had focus while you drive them. A hand-off turns it off."
+        : "Focus emulation is off.";
     },
   },
   {

@@ -169,6 +169,33 @@ describe("zenius mcp hand_off", () => {
   });
 });
 
+describe("zenius mcp emulate_focus", () => {
+  it("turns focus emulation on, or off with enabled: false, and the wait for the user says a hold turned it off", async () => {
+    await withSession(async ({ session, mock, call }) => {
+      const on = await call("emulate_focus");
+      assert.equal(on.isError, undefined, on.text);
+      assert.equal(on.text, "Turn on focus emulation\nFocus emulation is on: the task's pages act as if their tab had focus while you drive them. A hand-off turns it off.");
+      assert.deepEqual(mock.requests.at(-1)?.params, { space: session.task.id, enabled: true });
+      const off = await call("emulate_focus", { enabled: false });
+      assert.equal(off.text, "Turn off focus emulation\nFocus emulation is off.");
+      assert.deepEqual(mock.requests.at(-1)?.params, { space: session.task.id, enabled: false });
+      const sent = mock.requests.length;
+      const odd = await call("emulate_focus", { enabled: "yes" });
+      assert.equal(odd.isError, true);
+      assert.match(odd.text, /enabled must be true or false/);
+      assert.equal(mock.requests.length, sent, "a wrong argument doesn't reach Zen");
+
+      await call("emulate_focus", { enabled: true });
+      await call("hand_off", { message: "Approve the app", reason: "other" });
+      const space = mock.spaces.get(session.task.id)!;
+      space.resumeOnWait = true;
+      const resumed = await call("wait", { user: true });
+      assert.match(resumed.text, /The user resumed the agent\.\nFocus emulation is off again: call emulate_focus if a page still needs it\.$/);
+      assert.equal(space.focusEmulation, false);
+    });
+  });
+});
+
 describe("zenius mcp note_account", () => {
   it("notes the account to switch back to, keeps the first noted for a site, and clears it once restored", async () => {
     await withSession(async ({ session, mock, call }) => {

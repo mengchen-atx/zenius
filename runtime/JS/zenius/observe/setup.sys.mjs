@@ -44,6 +44,7 @@ import { pushEvent, sweepEvents, cdpTime } from "chrome://userscripts/content/ze
 import { fromSignInResult, tabTopIsSignInResult } from "chrome://userscripts/content/zenius/observe/signin.sys.mjs";
 import { redactReferences } from "chrome://userscripts/content/zenius/content/signin.sys.mjs";
 import { trackerFor } from "chrome://userscripts/content/zenius/observe/navtracker.sys.mjs";
+import { installGrantMarks, sweepGrantMarks } from "chrome://userscripts/content/zenius/observe/grantpages.sys.mjs";
 import { dropDevicePrompt, stopCapture } from "chrome://userscripts/content/zenius/observe/capture.sys.mjs";
 import {
   sweepAgentCode,
@@ -74,6 +75,7 @@ function taskPagesLive() {
  */
 function syncHooks() {
   publishTaskSpaces();
+  sweepGrantMarks();
   const tasks = taskPagesLive();
   setNetworkActive(tasks);
   setDownloadsActive(tasks);
@@ -374,6 +376,8 @@ export function setupObserve() {
     },
   });
   onRequestEvent(networkEvent);
+  // Focus emulation's grant pages (G1): the task tabs' authorization requests.
+  installGrantMarks();
   // A task's tabs, whoever holds them now: the set the content guards read.
   const inSet = (key, browser) => !!browser?.browserId && !!Services.ppmm.sharedData.get(key)?.has(browser.browserId);
   try {

@@ -75,7 +75,7 @@ export async function clearHandOffMessage(space: number, op: string): Promise<vo
  * How the user handed control back, as spaces.takeOver and
  * spaces.waitForControl report it (PROTOCOL), once per hand back.
  */
-export type HandBack = { openerCut?: true; reloaded?: readonly string[]; blanked?: readonly string[] };
+export type HandBack = { openerCut?: true; reloaded?: readonly string[]; blanked?: readonly string[]; focusEmulationOff?: true };
 
 export type TabInventoryItem = {
   targetId: string;
@@ -141,6 +141,8 @@ export class TaskSpace {
    * - `blanked`: the labels of the Pages zenius emptied (about:blank, with no
    *   history) at the hand back of a handOff({ secret: true }), so the secret
    *   the user's step showed can't be read.
+   * - `focusEmulationOff: true`: the hold turned focus emulation off
+   *   (emulateFocus); turn it on again if a page still needs it.
    * The own tab, and its `via: "ownTab"`, went with the UI's safe holds.
    */
   get handBack(): Readonly<HandBack> | undefined {
@@ -154,11 +156,13 @@ export class TaskSpace {
       Array.isArray(value) && value.length > 0 && value.every((label) => typeof label === "string") ? Object.freeze([...(value as string[])]) : undefined;
     const reloaded = labels(report?.reloaded);
     const blanked = labels(report?.blanked);
-    if (!openerCut && !reloaded && !blanked) return;
+    const focusEmulationOff = report?.focusEmulationOff === true;
+    if (!openerCut && !reloaded && !blanked && !focusEmulationOff) return;
     this.#handBack = Object.freeze({
       ...(openerCut ? { openerCut: true as const } : {}),
       ...(reloaded ? { reloaded } : {}),
       ...(blanked ? { blanked } : {}),
+      ...(focusEmulationOff ? { focusEmulationOff: true as const } : {}),
     });
   }
 
@@ -257,6 +261,20 @@ export class TaskSpace {
       ...(restoring ? { restored: true } : { account: options.account }),
     });
     return { site: typeof result?.site === "string" ? result.site : options.site, accountsToRestore: notedAccounts(result?.accountsToRestore) };
+  }
+
+  /**
+   * Focus emulation (PROTOCOL, "spaces.emulateFocus"): while the agent drives
+   * the task, its pages answer focus checks as a focused tab's, for a page
+   * that keeps a control disabled until its tab has focus. A hand-off, the
+   * user's takeover and the task's end turn it off; handBack says so. Pages
+   * that ask the user to grant access keep the real answer.
+   */
+  async emulateFocus(enabled: boolean = true): Promise<void> {
+    if (typeof enabled !== "boolean") {
+      throw new TypeError("task.emulateFocus takes true or false. Expected: await task.emulateFocus() or await task.emulateFocus(false)");
+    }
+    await this.#call("spaces.emulateFocus", "task.emulateFocus", { enabled });
   }
 
   async finish(options: { keep: "all" | string[] }): Promise<TaskFinishReceipt> {

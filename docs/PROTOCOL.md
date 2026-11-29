@@ -120,11 +120,12 @@ Each frame is one JSON object followed by `\n`, over the Unix socket
 | `spaces.create` | `{name, profileId?, source?}` | `{id, name, ownership, profileId, pages}`, where `pages` is the live Pages as `[{label, tab, openedBy}]` (here `[{label: "p1", tab: "t…", openedBy: "agent"}]`), so the SDK has each `targetId` without a call; creates the task in the Agents Space (and the Space itself if needed) without switching any window and, as in Ego, starts it with managed page `p1` (`about:blank`). A name any task or user workspace already has fails with `ZEN_TASK_SPACE_NAME_IN_USE` (`data.spaceId`). `source` says who drives the task, for the sidebar's directory: `{terminal?, agent?, folder?, sidebar?}`, for example `{terminal: "t5x", agent: "Claude Code", folder: "zenius-eval"}`. Each of the first three is kept only when, trimmed, it's 1 to 80 characters of ASCII letters, digits, spaces and `- _ . / : @ #`. `sidebar`, the agent sidebar's conversation id, is kept only exactly as given: 1 to 64 ASCII letters, digits and `-`. Anything else is left out, and the task starts anyway. |
 | `spaces.open` | `{space}` | `{id, name, ownership}`; fails unless the agent controls the space |
 | `spaces.claim` | `{space, name?, client?, timeout?, source?}` | `{id, name, ownership: "agent", userPage, pages}` (`pages` as in `spaces.create`). A user Space or an ended task needs the user's Allow in the browser first: the call waits for it, up to `timeout` ms (Ego's 600000), and fails with `ZEN_TASK_SPACE_CLAIM_DENIED` on Deny or no answer. `client` is the name the client gives itself, which the prompt quotes after zenius's own words. A task handed to the user follows `spaces.takeOver`'s rules: the 10 s one and the secret step's. Tabs that aren't pages stay unmanaged until adopted; `finish()` ended the old labels, a Stop by the user didn't. `name` renames the space. |
-| `spaces.takeOver` | `{space}` | `{id, name, ownership: "agent", userPage, pages, openerCut?, reloaded?, blanked?}` (`pages` as in `spaces.create`; `openerCut`, `reloaded` and `blanked` below). For a task handed to the user; an ended task or a user Space fails with `ZEN_TASK_SPACE_INACTIVE` (claim it instead). Fails with `ZEN_TASK_SPACE_USER_IN_CONTROL` (`data.retryAfterMs`) until 10 s after the user's last real input in the task's tabs, and so does `spaces.claim` of such a task: an agent can't take a task back while the user types. A step marked secret, by the hand-off's `secret: true` or by the user in Zen, fails both with `ZEN_TASK_SPACE_USER_IN_CONTROL` (`data.secret: true`, no `retryAfterMs`) until the user's Resume agent, which blanks it: only the user gives such a step back. A mark the user makes while the call runs fails it too, right before control would change, and the page stays theirs. |
+| `spaces.takeOver` | `{space}` | `{id, name, ownership: "agent", userPage, pages, openerCut?, reloaded?, blanked?, focusEmulationOff?}` (`pages` as in `spaces.create`; the notes below). For a task handed to the user; an ended task or a user Space fails with `ZEN_TASK_SPACE_INACTIVE` (claim it instead). Fails with `ZEN_TASK_SPACE_USER_IN_CONTROL` (`data.retryAfterMs`) until 10 s after the user's last real input in the task's tabs, and so does `spaces.claim` of such a task: an agent can't take a task back while the user types. A step marked secret, by the hand-off's `secret: true` or by the user in Zen, fails both with `ZEN_TASK_SPACE_USER_IN_CONTROL` (`data.secret: true`, no `retryAfterMs`) until the user's Resume agent, which blanks it: only the user gives such a step back. A mark the user makes while the call runs fails it too, right before control would change, and the page stays theirs. |
 | `spaces.handOff` | `{space, reason?, secret?}` | `{id, ownership: "agentDelegatedToUser", reloaded?}`; `reason` defaults to `manual_takeover`. The SDK's `task.handOff({reason})` and the MCP tool `hand_off` send `sign_in`, `irreversible`, `human_check` or `other`, which Zen names where the task waits for the user. Before the user gets the task, the page they see is made safe for their typing (below, "The hand-off"): `reloaded` lists the pages that loaded afresh. `secret: true` says the user's step will show a secret (an API key, a token, recovery codes): at the hand back, before the agent has control, the tab shows `about:blank` with its history gone (`blanked`, below). Fails with `ZEN_HANDOFF_REFUSED` when it can't be, and the task stays the agent's. |
-| `spaces.waitForControl` | `{space, interval?, timeout?, keepNotes?}` | `{ownership: "agent", openerCut?, reloaded?, blanked?}` once the agent controls the space without taking control; `timeout` defaults to Ego's 600000 ms (`ZEN_TIMEOUT`); an ended task fails at once with `ZEN_TASK_SPACE_INACTIVE`. With `keepNotes: true` (`zenius wait`'s), `{space, ownership: "agent"}` alone: the hand back's notes stay for the task's next `spaces.takeOver`. Any client may wait, and while one waits the space is `agentWaiting` |
+| `spaces.waitForControl` | `{space, interval?, timeout?, keepNotes?}` | `{ownership: "agent", openerCut?, reloaded?, blanked?, focusEmulationOff?}` once the agent controls the space without taking control; `timeout` defaults to Ego's 600000 ms (`ZEN_TIMEOUT`); an ended task fails at once with `ZEN_TASK_SPACE_INACTIVE`. With `keepNotes: true` (`zenius wait`'s), `{space, ownership: "agent"}` alone: the hand back's notes stay for the task's next `spaces.takeOver`. Any client may wait, and while one waits the space is `agentWaiting` |
 | `spaces.setState` | `{space, text}` | `{ok}`: the agent's progress text on the space (Ego's `setAgentTaskState`) |
 | `spaces.noteAccount` | `{space, site, account}` or `{space, site, restored: true}` | `{site, accountsToRestore: [{site, account}]}`: the site as kept, and the task's notes now. Before the agent signs in on a site as another of the user's own accounts, it notes the account the user's tabs use there, and `restored: true` takes the note off once it has switched back. The first account noted for a site stays until then. `site` is a bare host, kept as the URL parser gives it (in lower case, punycode for a name in another script); one with a user, a port, a path, a query, a fragment, a space or an invisible character fails. `account` is one line of up to 254 characters, with something visible, no control, line break or bidi characters and no space at either end. A task holds at most 10. Each fails with `ZEN_INVALID_ARGUMENT`: the call takes no more than the UI's line at the task's end shows (agent-sidebar's `keptAccounts`). A task the agent drives, even one handed to the user. The notes stay with the task across a restart, and in the feed's entry for it (SPI.md, "The task feed"); zenius checks nothing about them. A change emits `spaceChanged {space, accountsToRestore}`. The SDK's `task.noteAccount()` and the MCP tool `note_account` send it. |
+| `spaces.emulateFocus` | `{space, enabled}` | `{space, enabled}`: focus emulation for the task's pages while the agent drives them (below). Only this call turns it on. A hold and the task's end turn it off, and the hand back says so (`focusEmulationOff`). The SDK's `task.emulateFocus()` and the MCP tool `emulate_focus` send it. |
 | `spaces.finish` | `{space, keep: "all" \| [labels]}` | Ego's receipt `{spaceId, closedSpace, keptManagedLabels, closedManagedLabels, preservedUnmanagedCount}` plus `protectedTabCount` and `pendingCloseCount`, and `accountsToRestore` while notes are left (`spaces.noteAccount`). Closes the agent's pages not kept and ends the task. A tab a window shows closes once the user leaves it: it counts in `closedManagedLabels` and `pendingCloseCount`. `closedSpace` is true when none of the task's tabs stays, as with `keep: []` and no tab of user or unknown origin. Otherwise those tabs go to the user. A claimed workspace of the user's is never removed (SPEC 3.4): there `closedSpace` is false even then, and the workspace stays listed as the user's. |
 
 `userPage` is `{label?, tab, openedBy}` or `null`: the tab the user sees in
@@ -164,6 +165,43 @@ something to say:
   One that wouldn't blank isn't listed: it left the task for good, so
   it has ended for you (`pageClosed`), and it closed or is the user's. What
   the step showed is the user's: ask them for anything you need from it.
+- `focusEmulationOff: true`: focus emulation was on, and the hold turned it
+  off, as every hold does. Turn it on again if a page still needs it.
+
+Focus emulation (the core): a task's tab is never the selected tab of the
+user's active window, so its pages read `document.hasFocus()` as false, and
+some keep a control disabled until they have focus. While a task has
+`spaces.emulateFocus` on and the agent drives it:
+- `document.hasFocus()` answers as in a focused tab: true in a page's top
+  document, and in a frame only while the tab's focus is in it or below
+  (Playwright's rule), for the page's own scripts and the agent's alike.
+- Each top document gets one trusted `focus` event, at the document and
+  then the window, once it's parsed, and the task's pages get one as
+  emulation turns on.
+- When the user looks at the tab and leaves it, the page hears no blur and
+  no `visibilitychange` to hidden, and its `visibilityState` stays
+  `visible`.
+
+Some pages keep the real answer:
+- an authorization request's: a top document whose URL holds a
+  `client_id`, and one on an origin that a top-level load in the tab
+  reached with a `client_id`, its own URL's or a redirect's, until a top
+  document on another origin loads in the tab, as when the provider sends
+  the user back to the site;
+- the sign-in rules' device sign-in and consent pages (Errors,
+  `ZEN_SIGN_IN_PAGE`), every page of Microsoft's work and school sign-in
+  host, and any page whose path ends in `/device`, `/devicelogin`,
+  `/deviceauth` or `/activate`, or whose host starts with `device.`;
+- a frame of a challenge provider: hCaptcha, reCAPTCHA, Cloudflare's
+  challenges.
+
+Known limits: a frame in another process than its top document keeps the
+real answer, and so do the browser's own focus checks: fullscreen and
+pointer lock, and a service worker's `WindowClient.focused`. A passkey
+request still puts the Space under user control ("Notifications and
+passkeys in agent tabs", below), and the user's hold has the real answer.
+CSS `:focus` doesn't match in such a tab. It's for compatibility, not
+stealth: a page that looks can tell.
 
 The hand-off (the core): the page the
 user will hold is held first (the observe layer's guards keep everything else

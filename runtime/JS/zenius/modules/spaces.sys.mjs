@@ -102,6 +102,8 @@ export function clientLabel(text) {
  * @property {boolean} [gone]        transient: the workspace no longer exists
  * @property {string[]|null} [takeoverSites]  transient: the sites its pages were on at the user's Take over, while that hold lasts (takeoverSiteOf)
  * @property {{site: string, account: string}[]} [accountsToRestore]  what the user's tabs used on a site before the agent signed in there as another of their accounts (noteAccount)
+ * @property {boolean} [focusEmulation]     the agent turned focus emulation on (spaces.emulateFocus); off again with the agent's control
+ * @property {boolean} [focusEmulationOff]  a hold turned focus emulation off: the hand back says so once (takeHandBackNotes)
  */
 
 export function newLedger() {
@@ -473,6 +475,8 @@ export class Spaces {
         openerCut: !!rec.openerCut,
         handBackReloaded: rec.handBackReloaded ?? [],
         handBackBlanked: rec.handBackBlanked ?? [],
+        focusEmulation: !!rec.focusEmulation,
+        focusEmulationOff: !!rec.focusEmulationOff,
         source: rec.source ?? null,
         heldBy: rec.heldBy ?? null,
         endedHow: rec.endedHow ?? null,
@@ -552,6 +556,8 @@ export class Spaces {
       openerCut: !!saved.openerCut,
       handBackReloaded: Array.isArray(saved.handBackReloaded) ? saved.handBackReloaded.filter(l => typeof l === "string") : [],
       handBackBlanked: Array.isArray(saved.handBackBlanked) ? saved.handBackBlanked.filter(l => typeof l === "string") : [],
+      focusEmulation: ownership === "agent" && !!saved.focusEmulation,
+      focusEmulationOff: ownership !== "user" && !!saved.focusEmulationOff,
       source: cleanSource(saved.source),
       heldBy: ["agent", "user", "permission"].includes(saved.heldBy) ? saved.heldBy : null,
       endedHow: END_HOWS.includes(saved.endedHow) ? saved.endedHow : null,
@@ -701,6 +707,8 @@ export class Spaces {
       openerCut: false,
       handBackReloaded: [],
       handBackBlanked: [],
+      focusEmulation: false,
+      focusEmulationOff: false,
       source,
       heldBy: null,
       endedHow: null,
@@ -1222,6 +1230,15 @@ export class Spaces {
         rec.handBackVia = typeof via === "string" && via ? via : null;
       }
     }
+    // G2: focus emulation ends with the agent's control. The hand back
+    // tells the agent, which turns it on again if it still needs it.
+    if (ownership !== "agent" && rec.focusEmulation) {
+      rec.focusEmulation = false;
+      rec.focusEmulationOff = true;
+    }
+    if (ended) {
+      rec.focusEmulationOff = false;
+    }
     this.#persist();
     const held = ownership === "agentDelegatedToUser";
     this.#emit("spaceChanged", {
@@ -1273,12 +1290,31 @@ export class Spaces {
   }
 
   clearHandBackNotes(rec) {
-    if (rec.openerCut || rec.handBackReloaded?.length || rec.handBackBlanked?.length) {
+    if (rec.openerCut || rec.handBackReloaded?.length || rec.handBackBlanked?.length || rec.focusEmulationOff) {
       rec.openerCut = false;
       rec.handBackReloaded = [];
       rec.handBackBlanked = [];
+      rec.focusEmulationOff = false;
       this.#persist();
     }
+  }
+
+  /**
+   * The agent's focus emulation switch (spaces.emulateFocus). It holds only
+   * while the agent has the task: setOwnership turns it off at a hold and at
+   * the end. Returns whether it changed.
+   *
+   * @param {SpaceRecord} rec
+   * @param {boolean} on
+   */
+  setFocusEmulation(rec, on) {
+    const next = !!on && rec.ownership === "agent" && !rec.ended;
+    if (!!rec.focusEmulation === next) {
+      return false;
+    }
+    rec.focusEmulation = next;
+    this.#persist();
+    return true;
   }
 
   /** The sites (siteName) of a task's managed pages' top documents, http(s) ones only. */
@@ -1322,17 +1358,19 @@ export class Spaces {
 
   /**
    * The hand back's notes, once, as spaces.takeOver and
-   * spaces.waitForControl report them: {openerCut: true}, {reloaded} and
-   * {blanked} (a secret step's tabs, now about:blank) only when there's
+   * spaces.waitForControl report them: {openerCut: true}, {reloaded},
+   * {blanked} (a secret step's tabs, now about:blank) and
+   * {focusEmulationOff: true} (the hold turned it off) only when there's
    * something to say.
    *
-   * @returns {{openerCut?: true, reloaded?: string[], blanked?: string[]}}
+   * @returns {{openerCut?: true, reloaded?: string[], blanked?: string[], focusEmulationOff?: true}}
    */
   takeHandBackNotes(rec) {
     const notes = {
       ...(rec.openerCut ? { openerCut: true } : {}),
       ...(rec.handBackReloaded?.length ? { reloaded: [...rec.handBackReloaded] } : {}),
       ...(rec.handBackBlanked?.length ? { blanked: [...rec.handBackBlanked] } : {}),
+      ...(rec.focusEmulationOff ? { focusEmulationOff: true } : {}),
     };
     this.clearHandBackNotes(rec);
     return notes;

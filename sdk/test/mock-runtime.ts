@@ -34,6 +34,9 @@ export type MockSpace = {
   handBackOpenerCut?: unknown;
   handBackReloaded?: unknown;
   handBackBlanked?: unknown;
+  handBackFocusEmulationOff?: unknown;
+  /** spaces.emulateFocus's switch; a hand-off turns it off and notes so, as the runtime's hold does. */
+  focusEmulation?: boolean;
   /** The user hands the space back when the script waits for control. */
   resumeOnWait?: boolean;
   /** The space's state text (spaces.setState), which the hold card shows. */
@@ -444,10 +447,11 @@ export class MockRuntime {
         space.ownership = "agent";
         const active = space.pages.find((page) => page.tab === space.activeTab);
         // The runtime reports a hand back's openerCut and reloaded once (PROTOCOL).
-        const { handBackOpenerCut: openerCut, handBackReloaded: reloaded, handBackBlanked: blanked } = space;
+        const { handBackOpenerCut: openerCut, handBackReloaded: reloaded, handBackBlanked: blanked, handBackFocusEmulationOff: focusEmulationOff } = space;
         delete space.handBackOpenerCut;
         delete space.handBackReloaded;
         delete space.handBackBlanked;
+        delete space.handBackFocusEmulationOff;
         return {
           id: space.id,
           ownership: "agent",
@@ -456,6 +460,7 @@ export class MockRuntime {
           ...(openerCut !== undefined ? { openerCut } : {}),
           ...(reloaded !== undefined ? { reloaded } : {}),
           ...(blanked !== undefined ? { blanked } : {}),
+          ...(focusEmulationOff !== undefined ? { focusEmulationOff } : {}),
         };
       },
       "spaces.handOff": (params) => {
@@ -463,6 +468,10 @@ export class MockRuntime {
         mock.assertControl(space);
         if (space.refuseHandOff) throw new MockError("ZEN_HANDOFF_REFUSED", `p1 can't be handed off (${space.refuseHandOff}).`, { page: "p1", reason: space.refuseHandOff });
         space.ownership = "agentDelegatedToUser";
+        if (space.focusEmulation) {
+          space.focusEmulation = false;
+          space.handBackFocusEmulationOff = true;
+        }
         return { id: space.id, ownership: "agentDelegatedToUser" };
       },
       "spaces.waitForControl": (params) => {
@@ -470,15 +479,17 @@ export class MockRuntime {
         if (space.resumeOnWait) space.ownership = "agent";
         // As the runtime: keepNotes (zenius wait) leaves the hand back's notes for the next takeOver.
         if (params.keepNotes === true) return { space: space.id, ownership: space.ownership };
-        const { handBackOpenerCut: openerCut, handBackReloaded: reloaded, handBackBlanked: blanked } = space;
+        const { handBackOpenerCut: openerCut, handBackReloaded: reloaded, handBackBlanked: blanked, handBackFocusEmulationOff: focusEmulationOff } = space;
         delete space.handBackOpenerCut;
         delete space.handBackReloaded;
         delete space.handBackBlanked;
+        delete space.handBackFocusEmulationOff;
         return {
           ownership: space.ownership,
           ...(openerCut !== undefined ? { openerCut } : {}),
           ...(reloaded !== undefined ? { reloaded } : {}),
           ...(blanked !== undefined ? { blanked } : {}),
+          ...(focusEmulationOff !== undefined ? { focusEmulationOff } : {}),
         };
       },
       // As the runtime's: a task the agent drives, even one handed to the
@@ -501,6 +512,13 @@ export class MockRuntime {
           if (!list.some((entry) => entry.site === site)) space.accountsToRestore = [...list, { site, account: params.account }];
         }
         return { site, accountsToRestore: (space.accountsToRestore ?? []).map((entry) => ({ ...entry })) };
+      },
+      "spaces.emulateFocus": (params) => {
+        const space = mock.space(params);
+        mock.assertControl(space);
+        if (typeof params.enabled !== "boolean") throw new MockError("ZEN_INVALID_ARGUMENT", "spaces.emulateFocus enabled must be true or false");
+        space.focusEmulation = params.enabled;
+        return { space: space.id, enabled: params.enabled };
       },
       "spaces.setState": (params) => {
         const space = mock.space(params);

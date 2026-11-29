@@ -54,6 +54,7 @@ export const access = {
   "spaces.waitForControl": "none",
   "spaces.setState": "task",
   "spaces.noteAccount": "task",
+  "spaces.emulateFocus": "mutate",
   "spaces.finish": "mutate",
 };
 
@@ -67,8 +68,12 @@ export const i5 = {
   "spaces.waitForControl": "none",
   "spaces.setState": "none",
   "spaces.noteAccount": "none",
+  "spaces.emulateFocus": "none",
   "spaces.finish": "none",
 };
+
+/** How long spaces.emulateFocus waits for a page's top document to take its focus. */
+const FOCUS_START_TIMEOUT_MS = 2000;
 
 /**
  * A held step marked secret, by the agent's hand-off or by the user, stays
@@ -305,6 +310,34 @@ export const methods = {
     }
     const via = ctx.spaces.takeHandBackVia(rec);
     return { ownership: rec.ownership, ...(via ? { via } : {}), ...ctx.spaces.takeHandBackNotes(rec) };
+  },
+
+  // Focus emulation (docs/SPI.md, "Focus emulation"): the task's pages
+  // answer focus checks as a focused tab's while the agent drives them. A
+  // hold or the task's end turns it off, and the hand back says so
+  // (takeHandBackNotes' focusEmulationOff). Only this call turns it on.
+  "spaces.emulateFocus": async (ctx, params) => {
+    const rec = ctx.resolveSpace(params);
+    if (typeof params.enabled !== "boolean") {
+      throw new ZenError("ZEN_INVALID_ARGUMENT", "spaces.emulateFocus enabled must be true or false");
+    }
+    if (!ctx.spaces.setFocusEmulation(rec, params.enabled)) {
+      return { space: rec.id, enabled: !!rec.focusEmulation };
+    }
+    // The switch reaches the content processes before the calls below.
+    ctx.service.publishAgentBrowsers();
+    if (rec.focusEmulation) {
+      // Each page's top document gets its focus now, where emulation
+      // applies (content/focus.sys.mjs). A page with no live document gets
+      // its focus with its next one.
+      await Promise.all(
+        ctx.pages.list(rec.id).map(page => {
+          const bc = ctx.pages.tabFor(page)?.linkedBrowser?.browsingContext;
+          return bc ? ctx.service.content(bc, "focus#start", {}, { timeout: FOCUS_START_TIMEOUT_MS }).catch(() => null) : null;
+        })
+      );
+    }
+    return { space: rec.id, enabled: !!rec.focusEmulation };
   },
 
   "spaces.setState": async (ctx, params) => {

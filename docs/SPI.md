@@ -4552,7 +4552,8 @@ zenius's mouse events carry pointer id 32767 (`AGENT_POINTER_ID`,
   can check. Pages could already tell zenius's input apart by:
   - several `pointermove`s in one frame;
   - moves that don't wait for a frame;
-  - `document.hasFocus()` false during a click in a background task;
+  - `document.hasFocus()` false during a click in a background task,
+    unless the task emulates focus ("Focus emulation");
   - a click that holds its button 2 ms.
 - **The switch.** `zenius.input.agentPointerId`, an integer pref, read at
   each mouse event. If a site breaks on the agent's id, set it to 0. A
@@ -4642,6 +4643,68 @@ of its tab (`SETTLE_MS`, `content/capture.sys.mjs`).
   waiting when the user takes the page never reaches it, and a button the
   page lays over the point during the wait takes no press, hidden and
   watched, from a frame too.
+
+## Focus emulation
+
+A task tab is never the selected tab of the active window, so Gecko's focus
+manager answers `document.hasFocus()` false there, and some pages keep a
+control disabled until they have focus (issue #4). Gecko keeps one active
+tab and one focused frame per content process, set from the window's real
+activation, so nothing in that path can be set per tab. zenius answers in
+the page instead, while the task turns it on
+(`spaces.emulateFocus`, PROTOCOL.md, "Focus emulation") and the agent drives
+the tab.
+
+- **The switch** is the task record's `focusEmulation`, kept across a
+  restart. `setOwnership` turns it off at every hold and at the task's end,
+  and sets `focusEmulationOff`, which the hand back reports once
+  (`takeHandBackNotes`). Nothing else turns it on: not a click on a disabled
+  control, not a hand back.
+- **Content** (`content/focus.sys.mjs`, installed with the page guards in
+  every document of a task's tab at `DOMWindowCreated`):
+  - `Document.prototype.hasFocus` is an exported function in every realm,
+    mirrored into the agent's worlds (`mirrorMethod`). It answers
+    Playwright's rule when emulation applies, and calls the native
+    otherwise, brand check included.
+  - A top document gets one trusted focus (document, then window) from a
+    runnable after its `DOMContentLoaded`, so the page's own
+    `DOMContentLoaded` listeners can hear it. `focus#start` sends one to the
+    tab's top document as the task turns emulation on.
+  - The shield: capture listeners on each document's window, added before
+    the page's, stop the trusted blur and `visibilitychange` to hidden aimed
+    at the window or the document. Blurs at elements pass: zenius's own
+    focus changes are those.
+  - It applies (`appliesTo`) when `FOCUS_EMULATION_KEY` holds the tab, the
+    agent drives it, its top document is in this process, the top document
+    is no grant page, and the document is no challenge frame.
+- **Grant pages (G1)** are decided once per top document, at its
+  `DOMWindowCreated` (`grantOf`): a `client_id` in its URL, a page the
+  sign-in rules list, a device sign-in path or host, or an origin the tab's
+  marks hold. `observe/grantpages.sys.mjs` marks the origin of each task
+  tab's top-level request with a `client_id`, redirect hops included, from
+  the network observer's request event (so only while a task has pages,
+  I4), and publishes `GRANT_MARKS_KEY` at the request, before the response:
+  the content process has the marks before the document is made. A commit
+  on another origin clears the tab's marks (the navigation tracker's commit
+  event; a stale one and `about:blank` don't count).
+- **The hidden flip.** When the user shows a task tab and then another, the
+  tab switcher unloads the first and turns its docShell inactive, so its page
+  hears `visibilitychange` and reads `hidden` until `keepAlive` turns it on
+  again. `modules/focus.sys.mjs` adds the emulating tabs to the switcher's
+  own exemption, `AsyncTabSwitcher.prototype.shouldDeactivateDocShell`
+  (print preview, split view, Picture-in-Picture, Zen's glance), while some
+  task emulates, and puts the original back after.
+- **Not stealth.** The engine's own checks stay real (fullscreen, pointer
+  lock, a service worker's `WindowClient.focused`), CSS `:focus` doesn't
+  match, and a focus that no input came before can be told. A passkey
+  request still hands the task to the user (the UI's passkey guard), and
+  the hold has the real answer.
+- **Tests.** `tests/observe/focus.test.mjs`: the gate fixture with and
+  without the switch, both worlds, a fresh realm's borrowed function,
+  frames, each kind of grant page and the marks' end, the hold and the hand
+  back's note, the user's glance, the shield's stop of a trusted blur, a
+  passkey request's hand-off, the challenge hosts, and nothing left after
+  the task (the switcher's original back, the key empty).
 
 ## Testing
 

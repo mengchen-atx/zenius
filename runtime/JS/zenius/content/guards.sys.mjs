@@ -16,6 +16,7 @@ export {
 const lazy = {};
 ChromeUtils.defineESModuleGetters(lazy, {
   mirrorMethod: "chrome://userscripts/content/zenius/content/agentworld.sys.mjs",
+  installFocusEmulation: "chrome://userscripts/content/zenius/content/focus.sys.mjs",
 });
 
 /** Documents that have the page guards, so each gets them once. */
@@ -55,6 +56,12 @@ export function installPageGuards(actor) {
     installRefusalGuards(actor);
   } catch (e) {
     console.error("[zenius] refusal guards failed", e);
+  }
+  // Focus emulation's guards, which answer by the task's switch when they run.
+  try {
+    lazy.installFocusEmulation(actor);
+  } catch (e) {
+    console.error("[zenius] focus emulation guards failed", e);
   }
   const page = Cu.waiveXrays(win);
   const nativeOpen = page.open;

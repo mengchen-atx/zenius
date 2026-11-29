@@ -265,7 +265,14 @@ export async function takeOverTaskSpace(nameOrId: string | number): Promise<Task
     { space: space.id },
     { op: "takeOverTaskSpace", safetyTimeoutMs: SAFETY_TIMEOUT_MS },
   );
-  const task = createTaskSpace({ ...space, ownership: "agent", openerCut: result?.openerCut, reloaded: result?.reloaded, blanked: result?.blanked });
+  const task = createTaskSpace({
+    ...space,
+    ownership: "agent",
+    openerCut: result?.openerCut,
+    reloaded: result?.reloaded,
+    blanked: result?.blanked,
+    focusEmulationOff: result?.focusEmulationOff,
+  });
   // Re-taking an agent-controlled space is a no-op, not a user boundary: only a
   // delegated space can have gained tabs through the user's activity, or show
   // a hand-off message.

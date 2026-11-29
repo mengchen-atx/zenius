@@ -474,6 +474,7 @@ const TEXTS = {
   "spaces.handOff": () => "Hand the task to the user",
   "spaces.takeOver": () => "Take the task back",
   "spaces.waitForControl": () => "Wait for the user",
+  "spaces.emulateFocus": p => (p.enabled === true ? "Turn on focus emulation" : "Turn off focus emulation"),
   "spaces.finish": () => "Finish the task",
 };
 
