@@ -515,7 +515,9 @@ const NO_CLI_LINES = [
   "Codex: curl -fsSL https://chatgpt.com/codex/install.sh | sh",
   "Then run claude or codex there to sign in. The sidebar finds it without a restart.",
 ];
-// Where each command may break: at a space, a pipe going with its shell.
+// Where each command may break: at a space, a pipe going with its shell. A
+// URL breaks between its pieces too, only where it can't fit whole (the
+// test's sweep down to a Mac's narrowest sidebar).
 const NO_CLI_WORDS = [
   ["curl", "-fsSL", "https://claude.ai/install.sh", "| bash"],
   ["curl", "-fsSL", "https://chatgpt.com/codex/install.sh", "| sh"],
@@ -569,6 +571,39 @@ test("with no agent, the empty chat says what to install and run to sign in, eac
         await shown();
         res.none = view();
         res.widths = { line: width($("no-agent")) };
+        // Narrower, down to the line in Zen's narrowest sidebar (its
+        // min-width, 14em): here, and on a Mac, whose 13 px font makes that
+        // line about 158 px, so the sweep goes to 150 px at least. No command
+        // scrolls, since a URL breaks between its pieces (commandWord), and
+        // only where it can't fit on a line of its own; and each command
+        // still copies as itself.
+        const line = $("no-agent");
+        const box = win.document.getElementById("sidebar-box");
+        const narrowest = Math.min(150, Math.ceil(parseFloat(win.getComputedStyle(box).minWidth) - (box.getBoundingClientRect().width - line.getBoundingClientRect().width)));
+        const sel = doc.defaultView.getSelection();
+        res.narrow = { narrowest, problems: [], codexLines: 0 };
+        for (let w = res.widths.line; narrowest > 0; w = Math.max(narrowest, w - 10)) {
+          line.style.width = w + "px";
+          for (const [i, code] of [...line.querySelectorAll(".install code")].entries()) {
+            const pieces = [...code.querySelectorAll(".url > span")];
+            const style = doc.defaultView.getComputedStyle(code);
+            const room = code.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+            const whole = pieces.reduce((sum, p) => sum + p.getBoundingClientRect().width, 0);
+            const lines = new Set(pieces.map(p => Math.round(p.getBoundingClientRect().top))).size;
+            sel.selectAllChildren(code);
+            const copied = sel.toString();
+            sel.removeAllRanges();
+            const say = what => res.narrow.problems.push(w + " px, block " + i + ": " + what);
+            if (pieces.length < 3) say("no URL in pieces");
+            if (code.scrollWidth > code.clientWidth + 1) say("scrolls");
+            if (!pieces.every(p => p.getClientRects().length === 1)) say("a piece broke");
+            if (whole < room - 1 && lines > 1) say("the URL broke where it fits on a line of its own");
+            if (copied !== code.textContent) say("copies as " + JSON.stringify(copied));
+            if (i === 1 && w === narrowest) res.narrow.codexLines = lines;
+          }
+          if (w === narrowest) break;
+        }
+        line.style.width = "";
         // A question with no agent: its error says the line, laid out the
         // same way, from loadConfig as it would start a process, or from
         // mustRun when an earlier test's process still runs in this suite's
@@ -627,6 +662,9 @@ test("with no agent, the empty chat says what to install and run to sign in, eac
       },
       "the line, left-aligned, each command on its own line as code whose words stay whole, no hints and no picker, and a box that names no config.json"
     );
+    assert.ok(out.narrow.narrowest > 0 && out.narrow.narrowest <= 150, `the sweep reached a line no wider than a Mac's narrowest sidebar's (it ended at ${out.narrow.narrowest} px)`);
+    assert.deepEqual(out.narrow.problems, [], "down to the narrowest sidebar, no command scrolls, a URL breaks only between its pieces and only where it can't fit whole, and each copies as itself");
+    assert.ok(out.narrow.codexLines > 1, "in the narrowest sidebar, Codex's URL breaks: the sweep reached the case the pieces are for");
     assert.deepEqual(out.failed, { text: NO_CLI, laid: { lines: NO_CLI_LINES, whole: true, words: NO_CLI_WORDS } }, "the question's error: the one line, laid out as in the empty chat");
     assert.equal(out.widths.error, out.widths.line, "the empty chat's line is as wide as the messages' column, where the error shows it, so both wrap alike");
     assert.equal(out.mustRun, NO_CLI, "a question through a process that runs from before gets the same line");

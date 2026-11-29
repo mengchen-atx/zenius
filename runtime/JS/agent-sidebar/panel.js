@@ -1373,11 +1373,11 @@ function renderNoAgent() {
  * The no-agent line laid out (builtinAgents' lines), in the empty chat and
  * in a question's error: its sentences, with the CLIs' names in them as
  * code, and each install command under its agent's name in a block of code
- * of its own. A command breaks only at a space: each word is a span of its
- * own that never breaks (not after -fsSL's hyphen, nor a URL's slashes),
- * and one too wide for the sidebar scrolls. A pipe shares its span with the
- * shell it feeds, so a wrap starts the next line with "| sh" rather than
- * leaving "sh" alone there, as if it were a command of its own.
+ * of its own. A command breaks at a space: each word is a span of its own
+ * that never breaks (not after -fsSL's hyphen). A URL breaks too, but only
+ * where it can't fit on a line of its own (commandWord). A pipe shares its
+ * span with the shell it feeds, so a wrap starts the next line with "| sh"
+ * rather than leaving "sh" alone there, as if it were a command of its own.
  */
 function fillNoAgent(el, lines) {
   el.classList.add("no-agent-line");
@@ -1398,13 +1398,37 @@ function fillNoAgent(el, lines) {
         }
       }
       for (const [i, word] of words.entries()) {
-        code.append(...(i ? [" "] : []), Object.assign(document.createElement("span"), { textContent: word }));
+        code.append(...(i ? [" "] : []), commandWord(word));
       }
       const install = div("install");
       install.append(div("agent", line.name), code);
       return install;
     })
   );
+}
+
+/**
+ * One word of an install command, as a span that never breaks. A URL's span
+ * is a box of its own (panel.css) holding the URL in pieces, split where
+ * style guides break a URL: after "://" and before each later slash. The
+ * box moves to a line of its own whole where it fits there, as a word
+ * would, and its pieces wrap only where it doesn't: in a sidebar under
+ * about 300 px Codex's URL was wider than its block, and a Mac shows no
+ * scrollbar until it scrolls, so it looked cut. A <wbr> adds no character,
+ * so a copy is still the command.
+ */
+function commandWord(word) {
+  const span = Object.assign(document.createElement("span"), { textContent: word });
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(word)) {
+    return span;
+  }
+  span.className = "url";
+  span.replaceChildren(
+    ...word
+      .split(/(?<=:\/\/)|(?<=[^:/])(?=\/)/)
+      .flatMap((piece, i) => [...(i ? [document.createElement("wbr")] : []), Object.assign(document.createElement("span"), { textContent: piece })])
+  );
+  return span;
 }
 
 /** A sentence as nodes, each CLI's name as code where it stands alone, not inside a folder's path. */

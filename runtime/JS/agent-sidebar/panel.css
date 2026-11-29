@@ -263,7 +263,8 @@ button.icon {
 /* The no-agent line's parts (fillNoAgent), in the empty chat and in a
    question's error: each install command in a block of its own under its
    agent's name. Its words never break (each a nowrap span), so a command
-   breaks only at a space, and one too wide for the sidebar scrolls. */
+   breaks at a space, and a URL between its pieces only where it can't fit
+   on a line of its own (commandWord). Anything still too wide scrolls. */
 .no-agent-line .say {
   margin: 4px 0;
 }
@@ -300,6 +301,16 @@ button.icon {
 
 .no-agent-line .install code span {
   white-space: nowrap;
+}
+
+/* A URL (commandWord): one box on the command's line, so the line moves it
+   whole to a line of its own where it fits there, as a word would. Where it
+   doesn't, the box is as wide as the block, and its pieces wrap at the
+   <wbr> between them. */
+.no-agent-line .install code span.url {
+  display: inline-block;
+  max-width: 100%;
+  white-space: normal;
 }
 
 :root[data-mode="chat"] #empty .work-only,
