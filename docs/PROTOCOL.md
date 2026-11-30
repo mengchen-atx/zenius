@@ -17,7 +17,7 @@ Each frame is one JSON object followed by `\n`, over the Unix socket
 
 ```jsonc
 // server → client, first frame after connect
-{"event": "hello", "params": {"protocol": 1, "instance": "default", "runtimeVersion": "0.1.13", "zenVersion": "1.24.3b"}}
+{"event": "hello", "params": {"protocol": 1, "instance": "default", "runtimeVersion": "0.1.13", "zenVersion": "1.25b"}}
 // request
 {"id": 7, "method": "page.click", "params": {"space": 3, "page": "p1", "target": "@21", "options": {"label": "submit form"}}}
 // success
@@ -108,7 +108,7 @@ Each frame is one JSON object followed by `\n`, over the Unix socket
 | Method | Params | Result |
 |---|---|---|
 | `browser.version` | none | `{zenVersion, runtimeVersion, updateAvailable: false, install}`; `install` is `{commit, installedAt}` from the `chrome/JS/zenius/install.json` this runtime was loaded with (read at startup), or null on a profile `scripts/install.sh` didn't fill (SPI "Install layout") |
-| `browser.health` | none | `{ok, windows, spaces, pid, webdriver, strayAgentsSpaces, dnsDisableIPv6}`; `webdriver` is a browser window's `navigator.webdriver` (true while Marionette or the Remote Agent runs; I4 wants false); `strayAgentsSpaces` is `[{uuid, name, tabs, position}]`: Spaces zenius made as its Agents Space, other than the current one, that a start left since they hold tabs or a window shows them (SPI "The Agents Space's mark"), for `zenius doctor` to list; `position` is the Space's place in Zen's Space switcher, 1 first, since two of them can share a name; `dnsDisableIPv6` is Zen's `network.dns.disableIPv6` now, the one pref `install.sh` sets (true: no IPv6 lookups, the user's choice) |
+| `browser.health` | none | `{ok, windows, spaces, pid, webdriver, strayAgentsSpaces, dnsDisableIPv6, links}`; `webdriver` is a browser window's `navigator.webdriver` (true while Marionette or the Remote Agent runs; I4 wants false); `strayAgentsSpaces` is `[{uuid, name, tabs, position}]`: Spaces zenius made as its Agents Space, other than the current one, that a start left since they hold tabs or a window shows them (SPI "The Agents Space's mark"), for `zenius doctor` to list; `position` is the Space's place in Zen's Space switcher, 1 first, since two of them can share a name; `dnsDisableIPv6` is Zen's `network.dns.disableIPv6` now, the one pref `install.sh` sets (true: no IPv6 lookups, the user's choice); `links` is the link guards' report (SPI "Links with modifiers"), `{guarded, zenHandler, clickHandler}`: the actors they guard, Zen's link handler among them (null when this Zen's isn't one zenius knows) and whether Firefox's `ClickHandler` is, for `zenius doctor` to warn; null if the input layer didn't load |
 | `browser.methods` | none | `{methods: [names]}`: every method this runtime registered |
 | `profiles.list` | none | `{profiles: [{id, name, isDefault}]}`: `default`, plus `container-<n>` for each Zen container |
 

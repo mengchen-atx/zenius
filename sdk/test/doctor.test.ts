@@ -249,6 +249,25 @@ describe("zenius doctor", () => {
     assert.deepEqual(checks.daily.details, ["Not checked: dev.* methods (Zen isn't answering); navigator.webdriver (Zen isn't answering)."]);
   });
 
+  it("warns on a Gecko neither tested Zen has: 160 and 161 pass, 159 and 162 warn, naming both builds", async () => {
+    const fixture = install();
+    for (const [milestone, status] of [
+      ["159.0", "warn"],
+      ["160.0.1", "ok"],
+      ["161.0", "ok"],
+      ["162.0", "warn"],
+    ] as const) {
+      writeFileSync(join(fixture.app, "platform.ini"), `[Build]\nBuildID=20261111122308\nMilestone=${milestone}\n`);
+      const zen = byId(await doctor(fixture.options())).zen;
+      assert.equal(zen.status, status, `Gecko ${milestone}`);
+      assert.deepEqual(
+        zen.details,
+        status === "warn" ? ["zenius is tested with Zen 1.24.3b and 1.25b (Gecko 160 and 161); this Gecko may break it."] : [],
+        `Gecko ${milestone}`
+      );
+    }
+  });
+
   it("warns when the backup folder that install.json names is gone, whichever kind it was", async () => {
     const fixture = install();
     rmSync(join(fixture.zhome, "backups"), { recursive: true });
@@ -425,6 +444,27 @@ describe("zenius doctor", () => {
     const clean = install();
     await run(clean, { health: { strayAgentsSpaces: [] } });
     assert.equal(byId(await doctor(clean.options())).instance.status, "ok");
+  });
+
+  it("warns when the link guards didn't find this Zen's link handler or Firefox's, as browser.health reports them", async () => {
+    const zen = "This Zen's link handler isn't one zenius knows, so an agent's click on a link with a modifier key held may open the link outside its task, in front of the user: over their tab, beside it or in a new window. zenius needs an update for this Zen.";
+    const firefox = "Firefox's link handler in this Zen isn't one zenius knows, so an agent's click on a link with a modifier key held may open the link outside its task, in a new window that takes the user's keyboard. zenius needs an update for this Zen.";
+    const cases: [unknown, string[]][] = [
+      [{ guarded: ["ClickHandler", "ZenContentHandler"], zenHandler: "ZenContentHandler", clickHandler: true }, []],
+      [{ guarded: ["ClickHandler"], zenHandler: null, clickHandler: true }, [zen]],
+      [{ guarded: ["ZenGlance"], zenHandler: "ZenGlance", clickHandler: false }, [firefox]],
+      [{ guarded: [], zenHandler: null, clickHandler: false }, [zen, firefox]],
+      // Not installed (the input layer didn't load), or a runtime from before the guards: nothing to say.
+      [null, []],
+      [undefined, []],
+    ];
+    for (const [links, details] of cases) {
+      const fixture = install();
+      await run(fixture, { health: { links } });
+      const instance = byId(await doctor(fixture.options())).instance;
+      assert.deepEqual(instance.details, details, JSON.stringify(links));
+      assert.equal(instance.status, details.length ? "warn" : "ok", JSON.stringify(links));
+    }
   });
 
   it("reads install.sh's commit notation as recorded: git's short hash of 7 or more characters, -dirty or unknown; only a full hash is cut to 7", async () => {

@@ -4,6 +4,7 @@ import { RUNTIME_VERSION, zenVersion } from "chrome://userscripts/content/zenius
 import { listProfiles } from "chrome://userscripts/content/zenius/modules/spaces.sys.mjs";
 import { hostWindow } from "chrome://userscripts/content/zenius/modules/windows.sys.mjs";
 import { i5Status } from "chrome://userscripts/content/zenius/observe/webcontent.sys.mjs";
+import { linkGuardsReport } from "chrome://userscripts/content/zenius/input/links.sys.mjs";
 
 // Gate classes (SPI.md, "Dispatch"): access for the control gate (I3), i5
 // for the web-content gate (I5).
@@ -37,6 +38,8 @@ export const methods = {
   // Spaces zenius made as its Agents Space that a start left as they were,
   // since they hold tabs, for doctor to list. dnsDisableIPv6: the one pref
   // install.sh sets, the user's choice (no IPv6 lookups), as Zen has it now.
+  // links: the link handlers the input layer's guards found, for doctor to
+  // warn when Zen's or Firefox's isn't among them (input/links.sys.mjs).
   "browser.health": async ctx => ({
     ok: true,
     windows: ctx.spaces.windowCount,
@@ -46,6 +49,7 @@ export const methods = {
     i5: await i5Status(ctx.service.i5Hooks()),
     strayAgentsSpaces: ctx.spaces.strayAgentsSpaces(),
     dnsDisableIPv6: Services.prefs.getBoolPref("network.dns.disableIPv6", false),
+    links: linkGuardsReport(),
   }),
 
   "browser.methods": async ctx => ({ methods: ctx.service.methodNames }),

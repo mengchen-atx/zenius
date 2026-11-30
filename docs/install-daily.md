@@ -953,6 +953,12 @@ user which Space it is: its name and its place in the Space switcher. It's
 theirs to look at and remove in Zen, and zenius never removes it. The
 warning goes once it's removed.
 
+On the `instance` line, `This Zen's link handler isn't one zenius knows, …`
+or `Firefox's link handler in this Zen isn't one zenius knows, …` means
+this Zen opens links in a way zenius doesn't know, so a link an agent
+clicks with a modifier key held may open outside its task. Tell the user
+zenius needs an update for this Zen; there's nothing for them to change.
+
 On the `DNS` line, `network.dns.disableIPv6: false, so Zen looks up IPv6
 addresses` means someone turned it off in `about:config` since the restart.
 Ask the user whether they did; it's their choice. Zen's next start turns it

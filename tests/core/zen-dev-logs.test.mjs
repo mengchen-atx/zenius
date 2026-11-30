@@ -98,7 +98,9 @@ const daysAgo = (path, days) => {
 test("each start's log is kept, named by when that start began, and the ones before the last are gzipped", async () => {
   await run("keep-check", "first start's line");
   const first = current("keep-check");
-  assert.match(first, /^\[zen-dev\] started at \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ: keep-check, headless\n/);
+  assert.match(first, /^\[zen-dev\] started at \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ: keep-check, headless, /);
+  // And which Zen: the binary, with its application.ini's version and BuildID.
+  assert.equal(first.split("\n")[0].split("headless, ")[1], `${join(app, "zen")} (Zen 9.9, BuildID 1)`);
   assert.match(first, /first start's line/);
   assert.deepEqual(keptNames("keep-check"), [], "a first start has nothing to keep");
 

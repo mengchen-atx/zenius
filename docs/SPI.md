@@ -4751,6 +4751,9 @@ its task (`input/links.sys.mjs`).
   that fails there before `TESTED_ZEN` moves. One that replaces the handler
   with an actor of another name logs an error at the first connection, and
   that actor's messages go unguarded until `LINK_ACTORS` has it.
+  `browser.health`'s `links` names the handlers the guards found, and
+  `zenius doctor` warns when Zen's or Firefox's isn't among them, naming
+  what an agent's click with a modifier held may then open.
 - **Tests.** `tests/input/links.test.mjs`: each modifier path (Shift, Alt,
   accel+Alt, Shift+Alt, accel, Shift+accel) opens one page of the task,
   listed in `popups`, with the user's windows, tabs, Glance and focus
@@ -5049,7 +5052,7 @@ Provided by the user's Zen (fx-autoconfig 0.10.16). zenius never edits the
 app bundle, and writes the loader only with `--loader`:
 - `<app>/config.js` and `<app>/defaults/pref/config-prefs.js`. `<app>` is
   `/Applications/Zen.app/Contents/Resources` on the Mac, and the directory
-  of the `zen` binary on Linux (`~/opt/zen-1.24.3b` on the Linux server). A Zen update
+  of the `zen` binary on Linux (`~/opt/zen-1.25b` on the Linux server). A Zen update
   deletes `config.js`; putting it back needs the user's OK. `install.sh`
   warns when it's missing.
 - `<profile>/chrome/utils/boot.sys.mjs` and

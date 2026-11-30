@@ -71,7 +71,7 @@
 # default, as an untouched daily profile has them: their lines are dropped
 # from user.js and prefs.js. user_pref() can't do that, since a value read from
 # user.js stays a user value even when it equals the default (for example
-# browser.startup.page, whose default in Zen 1.24.3b is 3).
+# browser.startup.page, whose default in Zen 1.25b is 3).
 #
 # ZENIUS_HOME=<dir>: the zenius home where the instance keeps its socket,
 # registry entry, state and self-check. It can't be the account's own
@@ -128,7 +128,7 @@ if [[ $(uname) == Darwin ]]; then
   # Empty: the dev copy of Zen.app, made when a command needs it (need_zen).
   ZEN=${ZEN_BIN:-}
 else
-  ZEN=${ZEN_BIN:-$HOME/opt/zen-1.24.3b/zen}
+  ZEN=${ZEN_BIN:-$HOME/opt/zen-1.25b/zen}
 fi
 READY_MARK="[zenius] window loaded, instance=$NAME"
 mkdir -p "$DEV/profiles" "$DEV/run" "$DEV/logs"
@@ -990,6 +990,20 @@ expire_kept_logs() {
   find "$DEV/logs" -mindepth 1 -maxdepth 1 -type d -empty -mmin +4320 -exec rmdir {} + 2>/dev/null || true
 }
 
+# The Zen a start runs, for its log's first line, so a run's log says which
+# build it was: the binary, and the version and BuildID of the
+# application.ini beside it on Linux, or in the bundle's Resources on the
+# Mac.
+zen_build() {
+  local dir ini version build
+  dir=$(dirname "$ZEN")
+  ini=$dir/application.ini
+  [[ -f $ini ]] || ini=$dir/../Resources/application.ini
+  version=$(sed -n 's/^Version=//p' "$ini" 2>/dev/null | head -n 1)
+  build=$(sed -n 's/^BuildID=//p' "$ini" 2>/dev/null | head -n 1)
+  printf '%s (Zen %s, BuildID %s)' "$ZEN" "${version:-unknown}" "${build:-unknown}"
+}
+
 # One launch. Returns 0 once the runtime is ready, 2 if Zen died of a signal
 # before that (CRASH_SIGNAL holds it), 3 if its start stalled before the
 # runtime's first line (STALL_FILE names its threads' state), 1 otherwise.
@@ -1005,7 +1019,7 @@ launch() {
   # moves it.
   local how=headless
   [[ ${1:-} == --headed ]] && how=headed
-  printf '[zen-dev] started at %s: %s, %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$NAME" "$how" >"$LOG"
+  printf '[zen-dev] started at %s: %s, %s, %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$NAME" "$how" "$(zen_build)" >"$LOG"
   # What Zen starts (the sidebar's agents and their zenius servers) writes
   # its files in the instance's working folder, never the user's, and finds
   # this checkout's plain zenius first on PATH: an installed sandboxed

@@ -261,3 +261,22 @@ export function installLinkGuards(h) {
 export function linkGuardStats() {
   return JSON.parse(JSON.stringify(stats));
 }
+
+/**
+ * For browser.health, so zenius doctor can warn: null until the guards are
+ * installed (with the input layer, at the first connection), then the
+ * actors they guard, Zen's link handler among them (null in a Zen whose
+ * handler isn't one LINK_ACTORS knows) and whether Firefox's is. Without
+ * one, an agent's click with a modifier held opens what that handler opens,
+ * in the user's view.
+ */
+export function linkGuardsReport() {
+  if (!host) {
+    return null;
+  }
+  return {
+    guarded: [...stats.guarded],
+    zenHandler: stats.guarded.find(name => name.startsWith("Zen")) ?? null,
+    clickHandler: stats.guarded.includes("ClickHandler"),
+  };
+}

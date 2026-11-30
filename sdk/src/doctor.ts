@@ -56,8 +56,13 @@ export type DoctorOptions = {
   mcpTimeoutMs?: number;
 };
 
-const TESTED_ZEN = "1.24.3b";
-const TESTED_GECKO = 160;
+/**
+ * The Zen builds this release is tested with, and their Gecko versions:
+ * doctor warns on any other Gecko. A release that stops testing a build
+ * drops its Gecko from the set.
+ */
+const TESTED_ZEN = ["1.24.3b", "1.25b"];
+const TESTED_GECKO = [160, 161];
 const FX_AUTOCONFIG = "fx-autoconfig 0.10.16";
 const CALL_TIMEOUT_MS = 3000;
 /** How long the sidebar's `zenius mcp` gets to answer initialize and tools/list. */
@@ -85,6 +90,11 @@ type Live = {
     strayAgentsSpaces?: { uuid?: string; name?: string; tabs?: number; position?: number }[];
     /** network.dns.disableIPv6 in the running Zen. */
     dnsDisableIPv6?: boolean;
+    /**
+     * The link guards (the runtime's input/links.sys.mjs): the actors guarded, Zen's link handler among
+     * them (null when this Zen's isn't one zenius knows) and whether Firefox's is; null if not installed.
+     */
+    links?: { guarded?: string[]; zenHandler?: string | null; clickHandler?: boolean } | null;
   };
   methods?: string[];
   /**
@@ -291,8 +301,8 @@ function zenCheck(found: { app?: App; tried: string[] }): Check {
   }
   entry.summary = `${app.version ?? "version unknown"}${app.gecko ? `, Gecko ${app.gecko}` : ""}, ${app.root} (${app.how})`;
   const gecko = Number.parseInt(app.gecko ?? "", 10);
-  if (Number.isFinite(gecko) && gecko !== TESTED_GECKO) {
-    warn(entry, [`zenius is tested with Zen ${TESTED_ZEN} (Gecko ${TESTED_GECKO}); this Gecko may break it.`]);
+  if (Number.isFinite(gecko) && !TESTED_GECKO.includes(gecko)) {
+    warn(entry, [`zenius is tested with Zen ${TESTED_ZEN.join(" and ")} (Gecko ${TESTED_GECKO.join(" and ")}); this Gecko may break it.`]);
   }
   return entry;
 }
@@ -881,6 +891,21 @@ function instanceCheck(
         `An earlier Agents Space, "${space.name ?? ""}",${place} is still in Zen with ${tabs} tab${tabs === 1 ? "" : "s"}: zenius doesn't remove one that holds tabs or that a window shows. The user can look at it, then remove the Space in Zen.`,
       ]);
     }
+  }
+  // The link guards (SPI "Links with modifiers"): without the handler a
+  // Zen opens links with, an agent's click with a modifier held opens its
+  // link where that handler does, outside its task. Named by what the user
+  // would see: the keys are prefs they can change.
+  const links = live.health?.links;
+  if (links?.zenHandler === null) {
+    warn(entry, [
+      "This Zen's link handler isn't one zenius knows, so an agent's click on a link with a modifier key held may open the link outside its task, in front of the user: over their tab, beside it or in a new window. zenius needs an update for this Zen.",
+    ]);
+  }
+  if (links?.clickHandler === false) {
+    warn(entry, [
+      "Firefox's link handler in this Zen isn't one zenius knows, so an agent's click on a link with a modifier key held may open the link outside its task, in a new window that takes the user's keyboard. zenius needs an update for this Zen.",
+    ]);
   }
   socketModeCheck(entry, socket);
   const installed = state.install?.runtimeVersion;

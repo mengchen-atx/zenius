@@ -105,7 +105,7 @@ async function spyOnWindowFocus() {
       return calls;`);
 }
 
-test("the link handlers zenius guards are this Zen's, with the classes and message names it knows", async () => {
+test("the link handlers zenius guards are this Zen's, with the classes and message names it knows, as browser.health reports them", async () => {
   const r = await chrome(
     String.raw`
       const { LINK_ACTORS, linkGuardStats } = ChromeUtils.importESModule(arg);
@@ -164,6 +164,9 @@ test("the link handlers zenius guards are this Zen's, with the classes and messa
     assert.deepEqual(a.sent, a.known, `${why}: the names its child sends`);
   }
   assert.ok(r.actors.ClickHandler.opensLinks, "ClickHandlerParent no longer opens links through whereToOpenLink and openLinkIn: check the guard's \"click\" rule");
+  // What zenius doctor reads, to warn when one of the two is missing.
+  const { links } = await h.call("browser.health");
+  assert.deepEqual(links, { guarded: r.stats.guarded, zenHandler: zen[0], clickHandler: true }, "browser.health's links");
 });
 
 // Each path a held modifier takes, on either Zen: Zen's handler (1.25b:
