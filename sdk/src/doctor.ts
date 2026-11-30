@@ -899,7 +899,7 @@ function instanceCheck(
   const links = live.health?.links;
   if (links?.zenHandler === null) {
     warn(entry, [
-      "This Zen's link handler isn't one zenius knows, so an agent's click on a link with a modifier key held may open the link outside its task, in front of the user: over their tab, beside it or in a new window. zenius needs an update for this Zen.",
+      "This Zen's link handler isn't one zenius knows, so an agent's click on a link with a modifier key held may open the link outside its task, in front of the user: over their tab, in a split view or in a new window. zenius needs an update for this Zen.",
     ]);
   }
   if (links?.clickHandler === false) {

@@ -447,7 +447,7 @@ describe("zenius doctor", () => {
   });
 
   it("warns when the link guards didn't find this Zen's link handler or Firefox's, as browser.health reports them", async () => {
-    const zen = "This Zen's link handler isn't one zenius knows, so an agent's click on a link with a modifier key held may open the link outside its task, in front of the user: over their tab, beside it or in a new window. zenius needs an update for this Zen.";
+    const zen = "This Zen's link handler isn't one zenius knows, so an agent's click on a link with a modifier key held may open the link outside its task, in front of the user: over their tab, in a split view or in a new window. zenius needs an update for this Zen.";
     const firefox = "Firefox's link handler in this Zen isn't one zenius knows, so an agent's click on a link with a modifier key held may open the link outside its task, in a new window that takes the user's keyboard. zenius needs an update for this Zen.";
     const cases: [unknown, string[]][] = [
       [{ guarded: ["ClickHandler", "ZenContentHandler"], zenHandler: "ZenContentHandler", clickHandler: true }, []],
