@@ -1134,7 +1134,7 @@ events go to what's behind it, as a user's click would.
 | Method | Params | Result |
 |---|---|---|
 | `ui.cursor` | `{space, page, x, y, label?, kind?}` | `{ok, visible, animated}` |
-| `ui.state` | `{space}` | `{space, ownership, paused, pausedByUser, reason, badge, prompt, controlNotice, controlNote, controlMore, controlButtons}`: what the user sees of the Space, for tests and tools (`controlNote` is the hold card's small text as shown, `controlMore` what waits behind its '?') |
+| `ui.state` | `{space}` | `{space, ownership, paused, pausedByUser, reason, badge, prompt, controlNotice, controlNote, controlMore, controlAfter, controlButtons}`: what the user sees of the Space, for tests and tools (`controlNote` is the hold card's small text as shown closed, its line after Resume agent included, `controlMore` what waits behind its '?', `controlAfter` that line alone) |
 | `ui.sidebarStatus` | `{}` | `{loaded, windows, open, failed, perWindow, config, configPath, builtin?, error?}`: zenius's agent sidebar, for doctor |
 
 `ui.cursor` moves the page's agent cursor to `x`, `y` (viewport CSS px of the

@@ -90,6 +90,10 @@ const DESC_FOCUSED_MS = 30_000;
  * @property {NoticeText} [note]  a line under the title row, cut off at one
  *   line with a '?' that opens the rest
  * @property {NoticeText} [more]  more of the note, behind its '?' at any width
+ * @property {NoticeText} [after]  zenius's own last line, under the note on
+ *   a line of its own: shown whole, up to two lines, with the rest behind
+ *   the '?' (the hold cards' line after Resume agent, which the user must
+ *   read before the press that closes the pill)
  * @property {NoticeButton[]} [buttons]
  * @property {NoticeToggle} [toggle]  a checkbox in the buttons' row,
  *   drawn before them, reached after them
@@ -111,8 +115,8 @@ const DESC_FOCUSED_MS = 30_000;
  * @property {string} [label]  the pill's text now, which `desc` may lag
  *   while the user is on a button
  * @property {number} [descAt]  when `desc` last changed
- * @property {ResizeObserver|null} [noteWatch]  tells whether the note is
- *   cut off (watchNote)
+ * @property {ResizeObserver|null} [noteWatch]  tells whether the note or
+ *   the line after it is cut off (watchNote)
  * @property {ResizeObserver|null} [siteWatch]  picks where the site and the
  *   buttons go (watchSite)
  */
@@ -330,21 +334,39 @@ function fill(entry, tab, value) {
   }
   el.toggleAttribute("has-site", !!opts.site);
   // One line of small text under the title row, cut off with a '?' that
-  // opens the rest. `more` waits behind the '?' at any width.
+  // opens the rest. `more` waits behind the '?' at any width. `after` goes
+  // under it, whole up to two lines (zenius-ux.css), so a long source can't
+  // grow the pill past that.
   let note = null;
-  if (opts.note) {
+  let after = null;
+  if (opts.note || opts.after) {
     const row = doc.createElementNS(XHTML_NS, "span");
     row.className = "zenius-card-noterow";
-    note = doc.createElementNS(XHTML_NS, "span");
-    note.className = "zenius-card-note";
-    note.append(...noteNodes(doc, opts.note));
-    if (opts.more) {
-      const more = doc.createElementNS(XHTML_NS, "span");
-      more.className = "zenius-card-note-more";
-      more.append(...noteNodes(doc, opts.more));
-      note.append(" ", more);
+    // The note's line, its '?' after it; with no note, the line after Resume
+    // agent takes its place.
+    const line = doc.createElementNS(XHTML_NS, "span");
+    line.className = "zenius-card-noteline";
+    if (opts.note) {
+      note = doc.createElementNS(XHTML_NS, "span");
+      note.className = "zenius-card-note";
+      note.append(...noteNodes(doc, opts.note));
+      if (opts.more) {
+        const more = doc.createElementNS(XHTML_NS, "span");
+        more.className = "zenius-card-note-more";
+        more.append(...noteNodes(doc, opts.more));
+        note.append(" ", more);
+      }
     }
-    row.append(note, moreIcon(el));
+    if (opts.after) {
+      after = doc.createElementNS(XHTML_NS, "span");
+      after.className = "zenius-card-after";
+      after.append(...noteNodes(doc, opts.after));
+    }
+    line.append(note ?? after, moreIcon(el));
+    row.append(line);
+    if (note && after) {
+      row.append(after);
+    }
     parts.push(row);
     el.setAttribute("has-note", "true");
   } else {
@@ -413,7 +435,7 @@ function fill(entry, tab, value) {
   desc.hidden = true;
   desc.style.display = "none";
   parts.push(desc);
-  el.toggleAttribute("stacked", !!opts.note && (buttons.length > 0 || !!opts.toggle) && (!!opts.stacked || buttons.length >= 3));
+  el.toggleAttribute("stacked", !!(opts.note || opts.after) && (buttons.length > 0 || !!opts.toggle) && (!!opts.stacked || buttons.length >= 3));
   // An update keeps the user's focus on the button it was on, or on the
   // pill's first one. One on the toggle stays there: a Space that ticks it
   // shows the pill again, and the next Space must not land on a button. A
@@ -438,7 +460,7 @@ function fill(entry, tab, value) {
   desc.textContent = entry.label;
   entry.desc = desc;
   entry.descAt = Date.now();
-  watchNote(entry, note);
+  watchNote(entry, note, after);
   watchSite(entry);
 
   lazy.clearInterval(entry.timer);
@@ -577,33 +599,49 @@ function moreIcon(el) {
 }
 
 /**
- * Whether the note is cut off at its one line, which shows the '?'
- * (note-cut). Measured as the pill lays out and whenever the note's box
- * changes size (a narrower window, a new text). An open note, or one the
- * focus opened, keeps the last answer, so its '?' stays to close it.
+ * Whether the note is cut off at its one line (note-cut), or the line after
+ * it at its two (after-cut): either shows the '?'. Measured as the pill lays
+ * out and whenever their boxes change size (a narrower window, a new text).
+ * An open note, or one the focus opened, keeps the last answer, so its '?'
+ * stays to close it.
  *
  * @param {Shown} entry
  * @param {Element|null} note
+ * @param {Element|null} after
  */
-function watchNote(entry, note) {
+function watchNote(entry, note, after) {
   entry.noteWatch?.disconnect();
   entry.noteWatch = null;
   const { el } = entry;
   if (!note) {
     el.removeAttribute("note-cut");
+  }
+  if (!after) {
+    el.removeAttribute("after-cut");
+  }
+  if (!note && !after) {
     el.removeAttribute("note-open");
     return;
   }
   const measure = () => {
-    if (!note.isConnected || el.hasAttribute("note-open") || el.matches(":has(:focus-visible)")) {
+    if (!(note ?? after).isConnected || el.hasAttribute("note-open") || el.matches(":has(:focus-visible)")) {
       return;
     }
-    el.toggleAttribute("note-cut", note.scrollWidth > note.clientWidth + 1);
+    if (note) {
+      el.toggleAttribute("note-cut", note.scrollWidth > note.clientWidth + 1);
+    }
+    if (after) {
+      el.toggleAttribute("after-cut", after.scrollHeight > after.clientHeight + 1);
+    }
   };
   const win = el.ownerDocument.defaultView;
   if (win?.ResizeObserver) {
     entry.noteWatch = new win.ResizeObserver(measure);
-    entry.noteWatch.observe(note);
+    for (const box of [note, after]) {
+      if (box) {
+        entry.noteWatch.observe(box);
+      }
+    }
   }
   measure();
 }
@@ -684,15 +722,16 @@ function watchSite(entry) {
 }
 
 /**
- * The pill's name for a screen reader: its title, detail and note, as one
- * line.
+ * The pill's name for a screen reader: its title, detail and note, then the
+ * line after the note, as one line, in the order an open pill shows them.
  *
  * @param {NoticeOptions} opts
  * @param {string} detail  as the pill shows it now
  */
 function labelFor(opts, detail) {
   const label = `${detail ? `${opts.title}, ${detail}` : opts.title}${opts.site ? `, on ${opts.site}` : ""}`;
-  return opts.note ? `${label}. ${[opts.note, opts.more].filter(Boolean).map(partsText).join(" ")}` : label;
+  const small = [opts.note, opts.note && opts.more, opts.after].filter(Boolean).map(partsText).join(" ");
+  return small ? `${label}. ${small}` : label;
 }
 
 /**
@@ -731,6 +770,7 @@ function renderKey(opts) {
     opts.note ?? "",
     (opts.buttons ?? []).map(b => [b.label, !!b.primary, !!b.stays, b.icon ?? ""]),
     opts.more ?? "",
+    opts.after ?? "",
     !!opts.stacked,
     opts.toggle ? [opts.toggle.label, !!opts.toggle.checked, !!opts.toggle.fixed, opts.toggle.sign ?? null] : null,
   ]);

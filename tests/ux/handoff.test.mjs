@@ -675,12 +675,12 @@ test("the hold card names the site the user is on, after the task, and follows t
   assert.deepEqual(out.first, {
     notice: `Agent needs you · ${iso(name)} on ${site()}`,
     site: site(),
-    label: `Agent needs you, ${iso(name)}, on ${site()}. Resume agent clears password, card and code fields, so submit what you type there first. ${TELL} The agent says: “${iso("Log in to continue")}”.`,
+    label: `Agent needs you, ${iso(name)}, on ${site()}. Resume agent clears password, card and code fields, so submit what you type there first. The agent says: “${iso("Log in to continue")}”. ${TELL}`,
   });
   assert.deepEqual(out.moved, {
     notice: `Agent needs you · ${iso(name)} on ${at}`,
     site: at,
-    label: `Agent needs you, ${iso(name)}, on ${at}. Resume agent clears password, card and code fields, so submit what you type there first. ${TELL} The agent says: “${iso("Log in to continue")}”.`,
+    label: `Agent needs you, ${iso(name)}, on ${at}. Resume agent clears password, card and code fields, so submit what you type there first. The agent says: “${iso("Log in to continue")}”. ${TELL}`,
   });
   assert.equal(out.ownership, "agentDelegatedToUser", "the user still holds the task");
 });

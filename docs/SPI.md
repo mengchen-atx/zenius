@@ -2231,7 +2231,8 @@ deadline += await ctx.gate();
   says false): its agent runs in a terminal, an IDE or a script, which
   zenius can't reach, and learns of a Resume at its next call, or from a
   wait for control it left running (`zenius wait`, or MCP's `wait`). So
-  the hold card's small text ends, after whatever leads it, with "If it
+  the hold card's small text ends, under whatever leads it, on a line of
+  its own (the pill's `after`, below), with "If it
   doesn't go on after Resume agent, tell Claude Code in zenius-eval." (or "on
   laptop/t5x" when its caller runs in an hc terminal, "the agent" with no
   name). That holds either way, so the card says it first: an agent starts
@@ -2502,7 +2503,7 @@ deadline += await ctx.gate();
   also re-checks Spaces on Zen's `ZenWorkspacesUIUpdate`.
 
 **Notice pills.** `ui/notices.sys.mjs`: `showNotice(tab, value, {title,
-detail, until, tone, note, more, buttons, stacked})`, `removeNotice`,
+detail, until, tone, note, more, after, buttons, stacked})`, `removeNotice`,
 `noticeText`. A button is `{label, onClick(event), primary, stays, icon}`;
 `icon: "close"` draws a ✕ whose name stays its label ("Dismiss"), and
 `onClick` gets the click, for an action only the user's own click may take.
@@ -2515,7 +2516,7 @@ detail, until, tone, note, more, buttons, stacked})`, `removeNotice`,
   click can't land on the pill that replaces it.
 - Firefox's notification bar isn't used: it ignores the first click after
   every window focus.
-- Each pill is a `role=group` named by its title, detail and note, not a
+- Each pill is a `role=group` named by its title, detail, note and `after`, not a
   live region (see "Accessibility" below). A countdown renames it as its
   text changes, so a screen reader hears the time left now.
 - A pill with a `note` shows it as one line of small text, 7 px under the
@@ -2525,6 +2526,12 @@ detail, until, tone, note, more, buttons, stacked})`, `removeNotice`,
   the pill opens it too. `more` is text that waits behind the '?' at any
   width, so the '?' always shows. A ResizeObserver sets `note-cut` when the
   line runs over.
+- A pill's `after` is zenius's own last line, under the note on a line of
+  its own, or in its place with no note: the hold card's line after Resume
+  agent, which the user must read before the press that closes the pill.
+  So it shows whole, up to two lines: a task's source names its agent and
+  its terminal or folder in up to 80 characters each, and past two lines
+  the rest waits behind the '?' (`after-cut`), which opens it whole.
 - Its buttons sit beside the title, or under the note, at its end, when the
   card is `stacked`: one with three buttons always is, and on a page
   narrower than 480 px (a split view's half, a small window) every pill with

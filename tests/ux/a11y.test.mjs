@@ -470,6 +470,7 @@ test("right-to-left names keep their own order and their place, in every text th
         closesRightOfName: closes > Math.max(...nameChars),
         control: N.noticeText(tab, "zenius-control"),
         said: N.noticeElement(tab, "zenius-control").querySelector(".zenius-card-note")?.textContent ?? null,
+        after: N.noticeElement(tab, "zenius-control").querySelector(".zenius-card-after")?.textContent ?? null,
         claimNote: UIM.claimCard("לקוח", RTL, 0).note,
         status,
         tooltipLine: tooltip.split("\\n").at(-1),
@@ -492,7 +493,8 @@ test("right-to-left names keep their own order and their place, in every text th
   assert.equal(out.closesRightOfName, true, "zenius's words after the name stay after it");
   assert.equal(out.control, `Agent needs you · ${iso(RTL)} on ${site()}`);
   // Its own "!" ends the sentence, so no period follows the quote.
-  assert.equal(out.said, `The agent says: “${iso("שלב 2!")}” If it doesn't go on after Resume agent, tell the agent.`);
+  assert.equal(out.said, `The agent says: “${iso("שלב 2!")}”`);
+  assert.equal(out.after, "If it doesn't go on after Resume agent, tell the agent.", "zenius's line after Resume agent, on a line of its own");
   assert.equal(out.claimNote, `An agent asks to work in your Space “${iso(RTL)}”. It calls itself “${iso("לקוח")}”.`);
   assert.equal(out.status, `Agent needs you ${iso(RTL)}, ${iso("שלב 2!")}`);
   assert.equal(out.tooltipLine, `Task: ${iso(RTL)} · Agent needs you`);

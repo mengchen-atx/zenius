@@ -360,13 +360,46 @@
   }
 }
 
+/* The small text: the note's line, then the line after it (`after`) under
+   it, on a line of its own. */
 .zenius-card-noterow {
   grid-area: note;
+  display: flex;
+  flex-direction: column;
+  row-gap: 4px;
+  min-width: 0;
+  padding-inline-end: 8px;
+}
+
+.zenius-card-noteline {
   display: flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
-  padding-inline-end: 8px;
+}
+
+/* zenius's own last line (the hold cards' line after Resume agent: where to
+   tell the agent if it doesn't go on). The pill closes at Resume agent, so
+   it shows whole, unlike the note, but stops at two lines with the rest
+   behind the '?': a task's source names its agent and its terminal or
+   folder in up to 80 characters each, which can take four lines on a
+   narrow page. */
+.zenius-card-after {
+  flex: 0 1 auto;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-width: 0;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--zenius-card-muted);
+  font-size: 12px;
+  line-height: 16px;
+
+  .zenius-card:is([note-open], :has(:focus-visible)) & {
+    -webkit-line-clamp: none;
+  }
 }
 
 /* What waits behind the '?' at any width: shown once the note opens. */
@@ -418,12 +451,14 @@
   background: var(--zenius-card-more-bg);
   color: var(--zenius-card-more-ink);
 
-  .zenius-card:is([note-cut], [has-more]) & {
+  .zenius-card:is([note-cut], [has-more], [after-cut]) & {
     display: block;
   }
 
-  /* Open, it ends the note's last line. */
-  .zenius-card:is([note-open], :has(:focus-visible)) & {
+  /* Open, it ends the note's last line; it ends the line after Resume agent
+     whenever that's in the note's place. */
+  .zenius-card:is([note-open], :has(:focus-visible)) &,
+  .zenius-card-after + & {
     align-self: flex-end;
     margin-block-end: 1px;
   }

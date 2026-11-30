@@ -43,7 +43,7 @@ import {
 import { watchMutedTabs } from "chrome://userscripts/content/zenius/ui/muted.sys.mjs";
 import { BACK_KEY_WORDS, Watches } from "chrome://userscripts/content/zenius/ui/watch.sys.mjs";
 import { setTaskTag, watchTaskTags } from "chrome://userscripts/content/zenius/ui/tasktags.sys.mjs";
-import { isolate, joinParts, labelParts, partsText } from "chrome://userscripts/content/zenius/ui/text.sys.mjs";
+import { isolate, labelParts, partsText } from "chrome://userscripts/content/zenius/ui/text.sys.mjs";
 import { isTabVisible } from "chrome://userscripts/content/zenius/ui/visibility.sys.mjs";
 import { reportRefused } from "chrome://userscripts/content/zenius/observe/refusals.sys.mjs";
 import { isDevicePrompt, watchPermissionPrompts } from "chrome://userscripts/content/zenius/ui/permissions.sys.mjs";
@@ -1807,7 +1807,9 @@ class UiController {
     const lead = secret ?? (clears ? CLEARS_LINE : null);
     // zenius's last line, by the button, on a task no Work chat drives
     // (afterResume). Its Take over card then says no more of the agent than
-    // that it can't act.
+    // that it can't act. It has a line of its own under the note, whole:
+    // the pill closes at Resume agent, so where to tell the agent if it
+    // doesn't go on can't wait behind the '?'.
     const after = this.afterResume(rec);
     ui.afterShown = after;
     // zenius's own lines name Resume agent, set like the button; the
@@ -1816,8 +1818,9 @@ class UiController {
     showNotice(tab, CONTROL_NOTICE, {
       ...card,
       ...(after && source === "user" ? { detail: CANT_ACT_DETAIL } : {}),
-      note: namingButtons(joinParts(lead ? named(lead) : lines.join(" "), named(after))),
+      note: lead ? namingButtons(named(lead)) : lines.join(" ") || undefined,
       more: (lead && lines.join(" ")) || undefined,
+      after: after ? namingButtons(named(after)) : undefined,
       buttons: [{ label: "Resume agent", primary: true, onClick: () => this.#handBack(rec) }],
       ...(toggle
         ? {
@@ -4266,6 +4269,7 @@ class UiController {
       controlNotice: ui.noticeTab ? noticeText(ui.noticeTab, CONTROL_NOTICE) : null,
       controlNote: ui.noticeTab ? noteLine(noticeElement(ui.noticeTab, CONTROL_NOTICE)) : null,
       controlMore: ui.noticeTab ? (noticeElement(ui.noticeTab, CONTROL_NOTICE)?.querySelector(".zenius-card-note-more")?.textContent ?? null) : null,
+      controlAfter: ui.noticeTab ? (noticeElement(ui.noticeTab, CONTROL_NOTICE)?.querySelector(".zenius-card-after")?.textContent ?? null) : null,
       controlButtons: ui.noticeTab
         ? [...(noticeElement(ui.noticeTab, CONTROL_NOTICE)?.querySelectorAll("button") ?? [])].map(b => b.textContent)
         : [],
@@ -4366,21 +4370,24 @@ function namingButtons(parts) {
 }
 
 /**
- * A pill's note as it reads before the '?' text (describe's controlNote):
- * its words and button names, without the `more` after them.
+ * A pill's small text as it reads closed (describe's controlNote): the
+ * note's words and button names, without the `more` behind its '?', then
+ * the line after it, whole (describe's controlAfter alone).
  *
  * @param {Element|null|undefined} card
  * @returns {string|null}
  */
 function noteLine(card) {
   const note = card?.querySelector(".zenius-card-note");
+  const after = card?.querySelector(".zenius-card-after")?.textContent;
   if (!note) {
-    return null;
+    return after ?? null;
   }
   const nodes = [...note.childNodes];
   const more = nodes.findIndex(n => n.classList?.contains("zenius-card-note-more"));
   // The space before the `more` span is the note's own, not its words.
-  return (more < 0 ? nodes : nodes.slice(0, more - 1)).map(n => n.textContent).join("");
+  const words = (more < 0 ? nodes : nodes.slice(0, more - 1)).map(n => n.textContent).join("");
+  return after ? `${words} ${after}` : words;
 }
 
 /**

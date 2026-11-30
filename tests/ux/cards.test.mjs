@@ -113,21 +113,23 @@ test("every card fits in its pill, at the page's width and on a narrow page: its
         buttons: resume,
       },
       madeTakeOver: { ...UIM.controlCard({}, "user"), note: UIM.AGENTS_PAGE_LINE, buttons: resume },
-      // On a task no Work chat drives: the line after the agent's words, for
-      // an agent on an hc terminal, and the Take over card's, for one with a
-      // long folder name (#showControlNotice, afterResume).
+      // On a task no Work chat drives: the line after Resume agent, under the
+      // agent's words, for an agent on an hc terminal, and in the Take over
+      // card's note's place, for one with a long folder name
+      // (#showControlNotice, afterResume).
       needsYouAfter: {
-        ...UIM.controlCard({ name: "Book a table for four at seven" }, "agent"),
-        note: [UIM.controlCard({ stateText: "Enter the code we sent to your phone" }, "agent").note, UIM.tellAgentLine({ agent: "Claude Code", terminal: "laptop/t5x" })].join(" "),
+        ...UIM.controlCard({ name: "Book a table for four at seven", stateText: "Enter the code we sent to your phone" }, "agent"),
+        after: UIM.tellAgentLine({ agent: "Claude Code", terminal: "laptop/t5x" }),
         buttons: resume,
       },
-      takeOverAfter: { ...UIM.controlCard({}, "user"), detail: UIM.CANT_ACT_DETAIL, note: UIM.tellAgentLine({ agent: "Claude Code", folder: "quarterly-expenses-2026" }), buttons: resume },
+      takeOverAfter: { ...UIM.controlCard({}, "user"), detail: UIM.CANT_ACT_DETAIL, after: UIM.tellAgentLine({ agent: "Claude Code", folder: "quarterly-expenses-2026" }), buttons: resume },
       // The user's own secret mark (secretToggle): its box with Resume agent
       // under the note, ticked on a hand-off's pill, not on a Take over's.
       needsYouSecret: {
         ...UIM.controlCard({ name: "Book a table for four at seven" }, "agent"),
-        note: [UIM.SECRET_LINE, UIM.SECRET_HOLD_LINE, UIM.tellAgentLine({ agent: "Claude Code", folder: "quarterly-expenses-2026" })].join(" "),
+        note: [UIM.SECRET_LINE, UIM.SECRET_HOLD_LINE].join(" "),
         more: "The agent says: “Enter the code we sent to your phone”.",
+        after: UIM.tellAgentLine({ agent: "Claude Code", folder: "quarterly-expenses-2026" }),
         buttons: resume,
         toggle: { label: UIM.PILL_SECRET_TOGGLE, checked: true, onChange: () => {} },
         stacked: true,
@@ -135,8 +137,9 @@ test("every card fits in its pill, at the page's width and on a narrow page: its
       // The agent's own mark: ticked, with its sign.
       needsYouAgentSecret: {
         ...UIM.controlCard({ name: "Book a table for four at seven" }, "agent"),
-        note: [UIM.SECRET_LINE, UIM.SECRET_HOLD_LINE, UIM.tellAgentLine({ agent: "Claude Code", folder: "quarterly-expenses-2026" })].join(" "),
+        note: [UIM.SECRET_LINE, UIM.SECRET_HOLD_LINE].join(" "),
         more: "The agent says: “Enter the code we sent to your phone”.",
+        after: UIM.tellAgentLine({ agent: "Claude Code", folder: "quarterly-expenses-2026" }),
         buttons: resume,
         toggle: { label: UIM.PILL_SECRET_TOGGLE, checked: true, fixed: true, sign: UIM.SECRET_AGENT_SIGN, onChange: () => {} },
         stacked: true,
@@ -162,15 +165,20 @@ test("every card fits in its pill, at the page's width and on a narrow page: its
     const read = el => {
       const card = el.getBoundingClientRect();
       // What shows: the '?' only when the note is cut off.
-      const parts = [...el.querySelectorAll(".zenius-card-title, .zenius-card-note, .zenius-card-more, .zenius-card-button, .zenius-card-toggle")].filter(p => p.getClientRects().length);
+      const parts = [...el.querySelectorAll(".zenius-card-title, .zenius-card-note, .zenius-card-after, .zenius-card-more, .zenius-card-button, .zenius-card-toggle")].filter(p => p.getClientRects().length);
       const out = parts.filter(p => !inside(card, p.getBoundingClientRect())).map(p => p.textContent.slice(0, 24) || p.className);
       const note = el.querySelector(".zenius-card-note");
       // A note longer than its line is cut off with the '?', never silently.
       if (note && note.scrollWidth > note.clientWidth + 1 && !el.hasAttribute("note-cut")) out.push("the note runs over with no '?'");
       if (note && Math.round(note.getBoundingClientRect().height) !== 16) out.push("the note isn't one line");
+      // The line after Resume agent shows whole, or stops at two lines with the '?'.
+      const after = el.querySelector(".zenius-card-after");
+      if (after && after.scrollHeight > after.clientHeight + 1 && !el.hasAttribute("after-cut")) out.push("the line after runs over with no '?'");
+      if (after && Math.round(after.getBoundingClientRect().height) > 32) out.push("the line after takes more than two lines");
+      const small = el.querySelector(".zenius-card-noterow");
       const box = el.querySelector(".zenius-card-buttons");
       // A card with no line has nothing to put its buttons under.
-      return { out, under: note ? !!box && box.getBoundingClientRect().top >= note.getBoundingClientRect().bottom - 0.5 : null };
+      return { out, under: small ? !!box && box.getBoundingClientRect().top >= small.getBoundingClientRect().bottom - 0.5 : null };
     };
     const res = {};
     try {
@@ -353,6 +361,164 @@ test("the Agent needs you pill names the task, and its small text follows the ag
   });
 });
 
+/**
+ * Chrome code for a held task's pill (#showControlNotice), for the tests of
+ * its line after Resume agent: the task's own tab shown, the pill read at a
+ * width (0: the page's own), the core's wait for control standing in, and
+ * the view put back.
+ *
+ * @param {number} id  the task's Space
+ */
+const heldPill = id => `${prelude(id)}
+  const UI = ChromeUtils.importESModule("chrome://userscripts/content/zenius/ui/index.sys.mjs").ZeniusUI;
+  const N = ChromeUtils.importESModule("chrome://userscripts/content/zenius/ui/notices.sys.mjs");
+  const Pages = ChromeUtils.importESModule("chrome://userscripts/content/zenius/ui/pages.sys.mjs");
+  const userWs = gZenWorkspaces.activeWorkspace;
+  const userTab = gBrowser.selectedTab;
+  const res = {};
+  const pill = () => N.noticeElement(tab, "zenius-control");
+  // The core's wait for control coming or going (rec.agentWaiting, and its
+  // spaceChanged), standing in, as sidebar.test.mjs does.
+  const waiting = on => {
+    rec.agentWaiting = on;
+    ctx.spaces.onEvent("spaceChanged", { space: rec.id, agentWaiting: on });
+  };
+  const showHeld = async () => {
+    Pages.landOn(tab);
+    await gZenWorkspaces.changeWorkspaceWithID(rec.uuid);
+    if (gBrowser.selectedTab !== tab) gBrowser.selectedTab = tab;
+    await until(() => gBrowser.selectedTab === tab && !!pill() && !!UI.describe(rec).controlNote);
+  };
+  const frames = () => new Promise(r => win.requestAnimationFrame(() => win.requestAnimationFrame(r)));
+  const inside = (outer, inner) => inner.left >= outer.left - 0.5 && inner.right <= outer.right + 0.5 && inner.top >= outer.top - 0.5 && inner.bottom <= outer.bottom + 0.5;
+  // What the pill shows at a width: its note, its line after Resume agent
+  // and how many lines that takes, whether it shows whole, and the '?'.
+  const read = async width => {
+    const el = pill();
+    el.parentElement.style.width = width ? width + "px" : "";
+    el.parentElement.style.justifySelf = width ? "center" : "";
+    win.getComputedStyle(el).animationName;
+    await Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished.catch(() => {})));
+    // What's cut is measured by a ResizeObserver, before the next paint.
+    await frames();
+    const card = el.getBoundingClientRect();
+    const note = el.querySelector(".zenius-card-note");
+    const line = el.querySelector(".zenius-card-after");
+    const q = el.querySelector(".zenius-card-more");
+    return {
+      note: note ? note.textContent : null,
+      noteLines: note ? Math.round(note.getBoundingClientRect().height / 16) : 0,
+      line: line ? line.textContent : null,
+      lines: line ? Math.round(line.getBoundingClientRect().height / 16) : 0,
+      whole: !!line && line.scrollHeight <= line.clientHeight + 1 && line.scrollWidth <= line.clientWidth + 1,
+      inside: !!line && inside(card, line.getBoundingClientRect()),
+      under: !!line && (!note || line.getBoundingClientRect().top >= note.getBoundingClientRect().bottom - 0.5),
+      question: !!q && q.getClientRects().length > 0,
+      label: el.getAttribute("aria-label"),
+    };
+  };
+  const restore = async () => {
+    const el = pill();
+    if (el) {
+      el.parentElement.style.width = "";
+      el.parentElement.style.justifySelf = "";
+      el.removeAttribute("note-open");
+    }
+    delete rec.agentWaiting;
+    if (rec.ownership !== "agent") ctx.spaces.setOwnership(rec, "agent", { source: "user" });
+    await gZenWorkspaces.changeWorkspaceWithID(userWs);
+    if (userTab.isConnected) gBrowser.selectedTab = userTab;
+  };
+`;
+
+test("the hold pill's line after Resume agent has a line of its own under the note, whole at the pill's widest and on a narrow page, with a wait or without: where to tell the agent never waits behind the '?', and the agent's words keep their one line and their '?'", async () => {
+  // As zen-mac-user's v0.1.13 render had it: Codex in a folder hands off a sign-in.
+  const { id } = await h.createSpace({ name: "UI cards line after", source: { agent: "Codex", folder: "zenius-eval" } });
+  await h.call("page.goto", { space: id, page: "p1", url: `${h.base}/` });
+  await h.call("spaces.setState", { space: id, text: "Sign in to your account" });
+  await h.call("spaces.handOff", { space: id, reason: "sign_in" });
+  const long = "Sign in with the account named on the invoice, then open Settings, then Security, and turn on the backup codes";
+  const out = await h.chrome(`${heldPill(id)}
+    try {
+      await showHeld();
+      for (const width of [0, 420]) res["tell " + (width || "page")] = await read(width);
+      waiting(true);
+      await until(() => UI.describe(rec).controlNote?.includes("waiting"));
+      for (const width of [0, 420]) res["waits " + (width || "page")] = await read(width);
+      // The agent's long words: their one line is cut, with the '?'.
+      ctx.spaces.setStateText(rec, ${JSON.stringify(long)});
+      await until(() => UI.describe(rec).controlNote?.includes("invoice"));
+      for (const width of [0, 420]) res["long " + (width || "page")] = await read(width);
+      return res;
+    } finally {
+      await restore();
+    }
+  `);
+  const where = `${iso("Codex")} in ${iso("zenius-eval")}`;
+  const lines = {
+    tell: `If it doesn't go on after Resume agent, tell ${where}.`,
+    waits: `The agent is waiting for Resume agent. If it doesn't go on, tell ${where}.`,
+  };
+  for (const [key, r] of Object.entries(out)) {
+    const state = key.split(" ")[0];
+    const words = `The agent says: “${iso(state === "long" ? long : "Sign in to your account")}”.`;
+    assert.equal(r.line, lines[state === "tell" ? "tell" : "waits"], `${key}: the line after Resume agent`);
+    assert.equal(r.note, words, `${key}: the note holds the agent's words alone`);
+    assert.deepEqual(
+      { whole: r.whole, inside: r.inside, under: r.under, noteLines: r.noteLines },
+      { whole: true, inside: true, under: true, noteLines: 1 },
+      `${key}: the line shows whole, in the pill, under the note's one line`
+    );
+    assert.ok(r.lines >= 1 && r.lines <= 2, `${key}: one or two lines (${r.lines})`);
+    assert.equal(r.question, state === "long", `${key}: a '?' only for the agent's long words`);
+    assert.ok(r.label.endsWith(`. ${words} ${r.line}`), `${key}: a screen reader hears both: ${r.label}`);
+  }
+});
+
+test("the line after Resume agent stops at two lines, with the rest behind the '?', which opens it whole and closes it: the longest agent and terminal names a source may give (80 characters each), at the pill's widest and on a narrow page", async () => {
+  const agent = "Codex agent for the quarterly expenses review of the sales team in North America";
+  const terminal = "lab-server-with-a-long-name.example.org/sessions/quarterly-review/terminal-t5x99";
+  const { id } = await h.createSpace({ name: "UI cards line after, long names", source: { agent, terminal } });
+  await h.call("page.goto", { space: id, page: "p1", url: `${h.base}/` });
+  await h.call("spaces.setState", { space: id, text: "Sign in to your account" });
+  await h.call("spaces.handOff", { space: id, reason: "sign_in" });
+  const out = await h.chrome(`${heldPill(id)}
+    try {
+      await showHeld();
+      waiting(true);
+      await until(() => UI.describe(rec).controlNote?.includes("waiting"));
+      for (const width of [0, 420]) {
+        const key = String(width || "page");
+        res[key] = await read(width);
+        // The '?' opens the rest, and closes it again.
+        pill().querySelector(".zenius-card-more").click();
+        res[key + " open"] = await read(width);
+        pill().querySelector(".zenius-card-more").click();
+        res[key + " closed"] = await read(width);
+      }
+      return res;
+    } finally {
+      await restore();
+    }
+  `);
+  const line = `The agent is waiting for Resume agent. If it doesn't go on, tell ${iso(agent)} on ${iso(terminal)}.`;
+  for (const width of ["page", "420"]) {
+    const [shut, open, again] = [out[width], out[`${width} open`], out[`${width} closed`]];
+    for (const r of [shut, open, again]) assert.equal(r.line, line, `${width}: the whole line is there for a screen reader`);
+    for (const [r, what] of [
+      [shut, "shut"],
+      [again, "closed again"],
+    ]) {
+      assert.deepEqual(
+        { lines: r.lines, whole: r.whole, question: r.question, inside: r.inside },
+        { lines: 2, whole: false, question: true, inside: true },
+        `${width}, ${what}: two lines, the rest behind the '?'`
+      );
+    }
+    assert.ok(open.lines > 2 && open.whole && open.inside, `${width}: the '?' opens it whole (${open.lines} lines)`);
+  }
+});
+
 test("the note quotes the agent's words as a sentence: no period of its own after words that end one, English or Chinese", async () => {
   const cases = [
     ["Log in to continue", "."],
@@ -489,20 +655,22 @@ test("zenius's own words set each button they name like that button, in the card
       const inkColor = win.getComputedStyle(probe).color;
       probe.remove();
       return [...el.querySelectorAll(".zenius-card-label")].map(l => ({
-        in: l.closest(".zenius-card-note-more") ? "more" : "note",
+        in: l.closest(".zenius-card-note-more") ? "more" : l.closest(".zenius-card-after") ? "after" : "note",
         text: l.textContent,
         weight: win.getComputedStyle(l).fontWeight,
         ink: win.getComputedStyle(l).color === inkColor,
       }));
     };
+    // The note and the line after Resume agent under it.
     const hold = () => {
       const card = N.noticeElement(tab, "zenius-control");
-      const note = card.querySelector(".zenius-card-note");
+      const after = card.querySelector(".zenius-card-after");
       return {
-        names: names(note),
+        names: names(card.querySelector(".zenius-card-noterow")),
         text: UI.describe(rec).controlNote,
         more: UI.describe(rec).controlMore,
-        noteMuted: win.getComputedStyle(note).color !== win.getComputedStyle(note.querySelector(".zenius-card-label")).color,
+        after: UI.describe(rec).controlAfter,
+        afterMuted: win.getComputedStyle(after).color !== win.getComputedStyle(after.querySelector(".zenius-card-label")).color,
         label: card.getAttribute("aria-label"),
       };
     };
@@ -539,14 +707,17 @@ test("zenius's own words set each button they name like that button, in the card
   const name = (where, text) => ({ in: where, text, weight: "600", ink: true });
   const said = `The agent says: “${iso("Press Resume agent when you're done")}”.`;
   const tell = "If it doesn't go on after Resume agent, tell the agent.";
-  assert.deepEqual(out.plain.names, [name("note", "Resume agent")], "only zenius's own line names the button: the agent's words stay as written");
+  assert.deepEqual(out.plain.names, [name("after", "Resume agent")], "only zenius's own line names the button: the agent's words stay as written");
   assert.equal(out.plain.text, `${said} ${tell}`);
   assert.equal(out.plain.more, null);
-  assert.ok(out.plain.noteMuted, "the note's words keep their muted color");
+  assert.equal(out.plain.after, tell);
+  assert.ok(out.plain.afterMuted, "the line's words keep the note's muted color");
   assert.ok(out.plain.label.endsWith(`. ${said} ${tell}`), `a screen reader hears the same words: ${out.plain.label}`);
-  assert.deepEqual(out.clears.names, [name("note", "Resume agent"), name("note", "Resume agent")], "the Resume line and the last line each name it; the agent's words behind the '?' don't");
+  assert.deepEqual(out.clears.names, [name("note", "Resume agent"), name("after", "Resume agent")], "the Resume line and the last line each name it; the agent's words behind the '?' don't");
   assert.equal(out.clears.text, `Resume agent clears password, card and code fields, so submit what you type there first. ${tell}`);
   assert.equal(out.clears.more, said);
+  assert.equal(out.clears.after, tell);
+  assert.ok(out.clears.label.endsWith(`. Resume agent clears password, card and code fields, so submit what you type there first. ${said} ${tell}`), `in the order the open pill shows them: ${out.clears.label}`);
   assert.deepEqual(out.refused, [name("more", "Stop task")], "Stop task ends the task: the card's own button");
   assert.deepEqual(out.local, [name("more", "Add to allowlist")], "Add to allowlist lets every agent tab reach it: the card's own button");
   assert.deepEqual(out.localChosen, [], "\"opening it yourself\" names no button as its label writes it");
