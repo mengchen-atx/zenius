@@ -10,6 +10,13 @@ metadata:
 
 # zenius
 
+On a remote server, don't install zenius: it drives the Zen the user runs on
+their own computer. Use the server's own tools where they are enough, as for
+most public pages. For a step that needs the user's browser, such as a site
+they are signed in to, hand it to an agent on the user's computer: if an agent
+there gave you this task, hand the step back to it; otherwise ask the user to
+connect you to one, for example through `hc`.
+
 Before any browser task, run:
 
 ```bash
