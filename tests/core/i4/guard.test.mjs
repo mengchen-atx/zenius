@@ -203,9 +203,17 @@ test("the user's tabs: no zenius actor, listener or module beyond ALLOWED", { sk
   const portless = u => u.replace(/:\d+\//, "/");
   for (const when of ["before", "afterReload", "afterMove"]) {
     assert.ok(b.probe.tabs[when].length >= 3, `${when}: the probe saw ${b.probe.tabs[when].length} tabs`);
+    // A URL can come more than once: on Zen 1.25b each of the start's three
+    // URLs comes after a blank tab of its own, and those blank tabs carry a
+    // listener the first one lacks (MozAfterPaint, in both arms). So the
+    // k-th tab of a URL in arm b goes with the k-th in arm a.
+    const seen = new Map();
     for (const tab of b.probe.tabs[when]) {
-      const at = `${when}, ${tab.url}`;
-      const other = a.probe.tabs[when].find(t => portless(t.url) === portless(tab.url));
+      const url = portless(tab.url);
+      const k = seen.get(url) ?? 0;
+      seen.set(url, k + 1);
+      const at = `${when}, ${tab.url}${k ? ` (#${k + 1})` : ""}`;
+      const other = a.probe.tabs[when].filter(t => portless(t.url) === url)[k];
       assert.ok(other, `${at}: no such tab in arm a`);
       assert.deepEqual(tab.live.filter(n => !ALLOWED.tabActors.includes(n)), [], `${at}: live zenius actors`);
       assert.deepEqual(beyond(more(tab.chromeHandler, other.chromeHandler), ALLOWED.tabListeners), {}, `${at}: chrome event handler listeners`);

@@ -874,6 +874,14 @@ events go to what's behind it, as a user's click would.
   is pasted from the user's PRIMARY selection. Nothing opens when the page
   cancels the `auxclick`, from an editable field, or for a URL that
   `page.goto` couldn't load (`mailto:`, `file:` and the like).
+- **A click on a link with modifiers held** (`page.keyboard.down`, then a
+  `click` or `page.mouse`) opens the link as a new page of the task, in
+  the background, listed in `popups`, whatever Firefox or Zen would open
+  for it: a tab (Ctrl, Cmd on the Mac), a window (Shift), or Zen's Glance,
+  split view or little window (by Zen's prefs; Zen 1.25b: Shift, Alt,
+  Ctrl+Alt). No Zen window comes to the front, and the page stays where it
+  was. Nothing opens for a URL that `page.goto` couldn't load. Escape in
+  the agent's page never closes a Glance the user has open.
 - **The agent's cursor.** On a page someone can see, a pointer action
   flies the agent's cursor to its point before it acts, with the action's
   `label` beside it (`ui.cursor`). A `click` or `dblclick` without a

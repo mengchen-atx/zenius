@@ -46,6 +46,7 @@ import { hostedOrigin, SpaceClipboard } from "chrome://userscripts/content/zeniu
 import { installAutofillGuards } from "chrome://userscripts/content/zenius/input/autofill.sys.mjs";
 import { installCaptureGuards } from "chrome://userscripts/content/zenius/input/capture.sys.mjs";
 import { installHandBackGuard } from "chrome://userscripts/content/zenius/input/handback.sys.mjs";
+import { installLinkGuards, openLinksInTask } from "chrome://userscripts/content/zenius/input/links.sys.mjs";
 import { installPickerGuards } from "chrome://userscripts/content/zenius/input/pickers.sys.mjs";
 import { moveCursor } from "chrome://userscripts/content/zenius/ui/cursor.sys.mjs";
 import { notePage } from "chrome://userscripts/content/zenius/ui/pages.sys.mjs";
@@ -54,10 +55,6 @@ import { isTabVisible } from "chrome://userscripts/content/zenius/ui/visibility.
 const lazy = {};
 ChromeUtils.defineESModuleGetters(lazy, {
   AppConstants: "resource://gre/modules/AppConstants.sys.mjs",
-  checkAgentLoad: "chrome://userscripts/content/zenius/observe/webcontent.sys.mjs",
-  E10SUtils: "resource://gre/modules/E10SUtils.sys.mjs",
-  PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
-  URILoadingHelper: "resource:///modules/URILoadingHelper.sys.mjs",
   Refs: "chrome://userscripts/content/zenius/snapshot/refs.sys.mjs",
   currentDialog: "chrome://userscripts/content/zenius/observe/dialogs.sys.mjs",
   dialogOpened: "chrome://userscripts/content/zenius/observe/messages.sys.mjs",
@@ -73,9 +70,6 @@ ChromeUtils.defineESModuleGetters(lazy, {
   clearTimeout: "resource://gre/modules/Timer.sys.mjs",
   setTimeout: "resource://gre/modules/Timer.sys.mjs",
 });
-
-// openLinkIn's referrer for a link that has none.
-const ReferrerInfo = Components.Constructor("@mozilla.org/referrer-info;1", "nsIReferrerInfo", "init");
 
 export const IS_MAC = Services.appinfo.OS === "Darwin";
 
@@ -611,17 +605,9 @@ async function attempt(ctx, rp, method, parsed, base, state) {
 }
 
 /**
- * Open the links an agent's middle click hit as new pages of its task,
- * in the background, with what Firefox's ClickHandlerParent gives a user's
- * (the frame's principals, the link's referrer and policy container). Its
- * openerBrowser makes the wrapped addTab adopt each tab into the task as a
- * popup, so the receipt lists it, as Ego's does (receipt.popups). Only what
- * page.goto may load opens: never a mail client or a local file.
- *
- * It does what openLinkIn does for a tab, but for one thing: openLinkIn
- * raises its window first (w.focus(), even for a background tab), which
- * brings Zen in front of the app the user is in (I1). So the
- * same window, the same principals and the same addTab, and no focus.
+ * Open the links an agent's middle click hit (content's middleClickLink)
+ * as new pages of its task, in the background, as a user's middle click
+ * would, without raising a window (input/links.sys.mjs).
  *
  * @param {object} rp the resolved page
  * @param {{bcId?: number, openLinks?: {href: string, referrerInfo: string, policyContainer: string|null}[]}} r the content call's result
@@ -630,48 +616,7 @@ function openMiddleClickedLinks(rp, r) {
   if (!r?.openLinks?.length) {
     return;
   }
-  const wgp = BrowsingContext.get(r.bcId)?.currentWindowGlobal ?? rp.browser.browsingContext?.currentWindowGlobal;
-  const from = rp.browser.ownerDocument?.defaultView;
-  // openLinkIn's window for a tab: this one, unless it's a popup window.
-  const win = from && lazy.URILoadingHelper.getTargetWindow(from, { skipPopups: true, skipTaskbarTabs: true });
-  if (!wgp || !win?.gBrowser) {
-    return;
-  }
-  const principal = wgp.documentPrincipal;
-  const userContextId = principal?.originAttributes?.userContextId || undefined;
-  // openLinkIn's updatePrincipals: the target window's private browsing and
-  // container for a content principal.
-  const withOA = p =>
-    p?.isContentPrincipal
-      ? Services.scriptSecurityManager.principalWithOA(p, {
-          userContextId,
-          privateBrowsingId: lazy.PrivateBrowsingUtils.isWindowPrivate(win) ? 1 : 0,
-          firstPartyDomain: p.originAttributes.firstPartyDomain,
-        })
-      : p;
-  for (const link of r.openLinks) {
-    try {
-      lazy.checkAgentLoad(Services.io.newURI(link.href), "page.click");
-    } catch {
-      continue;
-    }
-    win.gBrowser.addTab(link.href, {
-      referrerInfo: lazy.E10SUtils.deserializeReferrerInfo(link.referrerInfo) ?? new ReferrerInfo(Ci.nsIReferrerInfo.EMPTY, true, null),
-      charset: rp.browser.characterSet,
-      // Never the user's view: the tab joins the task's Space, unselected.
-      inBackground: true,
-      userContextId,
-      originPrincipal: withOA(principal),
-      originStoragePrincipal: withOA(wgp.documentStoragePrincipal),
-      triggeringPrincipal: withOA(principal),
-      allowInheritPrincipal: true,
-      triggeringRemoteType: wgp.domProcess?.remoteType,
-      policyContainer: link.policyContainer ? lazy.E10SUtils.deserializePolicyContainer(link.policyContainer) : null,
-      focusUrlBar: false,
-      openerBrowser: rp.browser,
-      hasValidUserGestureActivation: true,
-    });
-  }
+  openLinksInTask(rp.browser, BrowsingContext.get(r.bcId)?.currentWindowGlobal ?? null, r.openLinks);
 }
 
 /** zenius's hint for a disabled control, chosen by its state (content's focusHint), never by the page's words. */
@@ -1840,4 +1785,7 @@ service().addEventListener(event => {
 installPickerGuards({ isAgentDriven: agentDriven });
 installAutofillGuards({ isAgentTask: agentTask, isAgentDriven: agentDriven });
 installCaptureGuards();
+// Not agentDriven, which answers false when its check throws: the link
+// guards count a tab they can't check as the agent's (input/links.sys.mjs).
+installLinkGuards({ isAgentDriven: browser => service().isAgentDriven(browser) });
 installHandBackGuard(service());

@@ -290,6 +290,10 @@ Each rule below was measured in a window showing the Space.
   - A tab the user opens from a task's page, such as a middle-click or a
     link while they hold the task, belongs to the task as a tab of user
     origin.
+  - An agent's click on a link with modifiers held, which Firefox or Zen
+    would open in another tab or window, a Glance, a split view or a little
+    window, opens the link as a page of the task instead, in the
+    background, as its middle click does.
 - **Hidden tabs keep running.** Hidden agent tabs must behave like visible
   ones: rAF, timers, rendering and media keep running. Keep them active, and
   exclude them from Zen's tab unloader and Firefox's tab unloading.
@@ -524,7 +528,7 @@ The docs name the parts of zenius by these areas.
 | Area | Code | Tests |
 |---|---|---|
 | The core | `runtime/JS/zenius.uc.js`; `modules/` (service, server, spaces, the pages registry, persistence, keep-alive, the parent backstops, the working folder, the self-check's runner); `methods/{browser,spaces,pages}.sys.mjs`; the actor pair; in `docs/PROTOCOL.md`, the frame format and the space and page methods | `tests/core/` |
-| The input layer | `content/{resolve,actionability,input}.sys.mjs`; `methods/actions.sys.mjs` (click, dblclick, hover, dragAndDrop, fill, selectOption, focus, press, setInputFiles, mouse.*, keyboard.*); `input/` (file-chooser interception, the typing sense, the hand-back guard); action receipts | `tests/input/` |
+| The input layer | `content/{resolve,actionability,input}.sys.mjs`; `methods/actions.sys.mjs` (click, dblclick, hover, dragAndDrop, fill, selectOption, focus, press, setInputFiles, mouse.*, keyboard.*); `input/` (file-chooser interception, the typing sense, the hand-back guard, the link guards); action receipts | `tests/input/` |
 | The observe layer | `content/{nav,evaluate}.sys.mjs`; `observe/`; `methods/{navigation,observe,io}.sys.mjs` (goto, reload, waits, network idle, evaluate, fetch, screenshot, info, dialogs, downloads, events) | `tests/observe/`, `tests/observe-vectors/` |
 | The snapshot layer | `content/snapshot/`; `snapshot/`, the ref registry; `methods/snapshot.sys.mjs` | `tests/snapshot/` |
 | The SDK | `sdk/`: the `zenius` CLI, its MCP server (`zenius mcp`) and the sandboxed launcher; `skill/` | `sdk/test/`; `tests/security/`, the escape suite for I5 |

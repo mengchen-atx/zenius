@@ -4693,6 +4693,52 @@ of its tab (`SETTLE_MS`, `content/capture.sys.mjs`).
   page lays over the point during the wait takes no press, hidden and
   watched, from a frame too.
 
+### Links with modifiers
+
+An agent's click on a link with modifiers held opens the link as a page of
+its task (`input/links.sys.mjs`).
+
+- **Why.** The modifiers pick where Firefox or Zen opens the link, and from
+  a task's tab in the background each place reached the user. Firefox's
+  ClickHandler opens a tab for Ctrl (Cmd on the Mac), raising its window
+  first (openLinkIn's `w.focus()`, even for a tab in the background), and a
+  window for Shift. Zen's handler opens, by its prefs, a Glance over the
+  window's selected tab, a split view that selects a new tab in the user's
+  Space, or a little window (1.25b: `zen.glance.activation-method` shift,
+  `zen.splitView.link-activation-method` alt,
+  `zen.little-window.link-activation-method` accel+alt); 1.24.x has the
+  Glance alone, on Alt. A new window or a little window becomes the active
+  window, with the keyboard in the link's page. Zen's Escape, from any tab,
+  closes the Glance open in its window.
+- **The guards.** Each wraps a parent actor's `receiveMessage`, installed
+  with the first connection, as the autofill guards are:
+  `ZenContentHandlerParent` (Zen 1.25b), `ZenGlanceParent` (1.24.x) and
+  Firefox's `ClickHandlerParent`. From a tab the agent drives, a message
+  that opens a link (Zen's `OpenGlance`, `OpenSplit` and
+  `OpenLittleWindow`, and a `Content:Click` that `whereToOpenLink` sends
+  anywhere but `"current"`) opens it with `openLinksInTask`, as the middle
+  click does: the same window's `addTab`, in the background, with the
+  document's principals and the link's referrer, its `openerBrowser` so the
+  tab joins the task as a popup, and no focus. Every other message from
+  such a tab is dropped, an unknown name included, so one a later Zen adds
+  goes nowhere. A plain click's `Content:Click` goes on: the page follows
+  its link itself. While the user holds the tab, it's all Firefox's and
+  Zen's own.
+- **The pin.** `tests/input/links.test.mjs` reads the actors' sources from
+  the build: the build has one of Zen's two handlers, its parent class has
+  a `receiveMessage` of its own, the names its switch handles and its child
+  sends are `LINK_ACTORS`'s, and `ClickHandlerParent` still opens links
+  through `whereToOpenLink` and `openLinkIn`. A Zen that changes any of
+  that fails there before `TESTED_ZEN` moves. One that replaces the handler
+  with an actor of another name logs an error at the first connection, and
+  that actor's messages go unguarded until `LINK_ACTORS` has it.
+- **Tests.** `tests/input/links.test.mjs`: each modifier path (Shift, Alt,
+  accel+Alt, Shift+Alt, accel, Shift+accel) opens one page of the task,
+  listed in `popups`, with the user's windows, tabs, Glance and focus
+  unchanged and no `focus()` call; the agent's Escape leaves the user's
+  open Glance; an unknown name from the agent's tab goes nowhere; and from
+  the user's own tab, and during their hold, Zen's messages reach it.
+
 ## Focus emulation
 
 A task tab is never the selected tab of the active window, so Gecko's focus
