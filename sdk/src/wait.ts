@@ -31,6 +31,13 @@ const RECONNECT_MS = 2000;
 export const MAX_TIMEOUT_S = 7 * 24 * 60 * 60;
 
 const USAGE = "Usage: zenius wait <task id> [--timeout <seconds>]";
+/** --help's text: the usage, and what each exit means. */
+const HELP = `${USAGE}
+
+Waits until the user hands the task back after a hand-off. Exit 0: the task
+is yours again; take it over with takeOverTaskSpace(<task id>) and go on.
+Exit 3: the task ended, or is gone. Exit 4: --timeout passed.
+`;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const codeOf = (error: unknown) => (error as ZeniusError | undefined)?.code;
@@ -44,6 +51,10 @@ function usage(message: string): number {
 }
 
 export async function waitCommand(rest: string[], instanceFlag: string | undefined): Promise<number> {
+  if (rest.length === 1 && (rest[0] === "-h" || rest[0] === "--help")) {
+    writeStdout(HELP);
+    return 0;
+  }
   let id: number | undefined;
   let timeoutS: number | undefined;
   for (let i = 0; i < rest.length; i++) {

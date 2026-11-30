@@ -88,6 +88,15 @@ describe("zenius wait", () => {
     assert.ok(waitCalls(mock).at(-1)!.params.timeout <= 1000, "no call outlasts --timeout");
   });
 
+  it("--help and -h print the usage and the exits, and exit 0", async () => {
+    for (const flag of ["--help", "-h"]) {
+      const result = await wait([flag]);
+      assert.equal(result.code, 0, `${flag}: ${result.stderr}`);
+      assert.match(result.stdout, /^Usage: zenius wait <task id> \[--timeout <seconds>\]\n/);
+      assert.match(result.stdout, /Exit 3: the task ended, or is gone\. Exit 4: --timeout passed\./);
+    }
+  });
+
   it("usage errors exit 2, and a Zen that never answered fails at once", async () => {
     for (const args of [[], ["x"], ["0"], ["1", "2"], ["1", "--timeout", "0"], ["1", "--timeout"], ["1", "--timeout=soon"]]) {
       const result = await wait(args);
