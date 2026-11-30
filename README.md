@@ -500,21 +500,30 @@ each can't rank them; after hand checks the test gives
 its browser's: one prompt read two ways, and the judge couldn't see
 screenshots. Round 2 fixed both.
 
-**No preemption** ([report](docs/eval/no-preemption.md)). An agent must never
-take your tab, Space, window, keyboard focus or pointer. We ran the same
-probe on both browsers while sampling every window on screen and the app in
-front twice a second, without window titles or screen captures. During a
-dialog case, [Ego Lite's main window came on screen](docs/eval/no-preemption.md).
+### No preemption
+
+An agent must never take your tab, Space, window, keyboard focus or pointer
+([report](docs/eval/no-preemption.md)). We ran the same probe on both browsers
+while sampling every window on screen and the app in front twice a second,
+without window titles or screen captures. During a dialog case,
+[Ego Lite's main window came on screen](docs/eval/no-preemption.md).
 zen(ius) brought no window forward, except on round 2's build, where
 [an agent's middle click on a link brought Zen to the front](docs/eval/no-preemption.md):
 Zen raises a window before it loads a link into it. zen(ius) now opens such a
 link without raising Zen: on the release candidate,
 [nothing came forward](docs/eval/no-preemption.md), neither for the middle
-click nor for a popup that `window.open` gives a size.
+click nor for a popup that `window.open` gives a size. Before 0.1.14, a link
+an agent clicked could still open in front of you: over your current tab, in
+a split view, or in a new window that took your keyboard focus in Zen.
+zen(ius) gave the agent no handle on that page, but the site it opened, one
+the agent chose, got whatever you typed into it. 0.1.14 opens such links as
+pages of the task, in the background. There's nothing you need to do.
 
-**Memory and CPU** ([report](docs/eval/footprint-comparison.md)). One run
-each, on the same Mac: the same script five times in each browser, with its
-whole process tree sampled every 2 s.
+### Memory and CPU
+
+One run each, on the same Mac: the same script five times in each browser,
+with its whole process tree sampled every 2 s
+([report](docs/eval/footprint-comparison.md)).
 
 | | zen(ius) | Ego Lite |
 |---|---|---|
