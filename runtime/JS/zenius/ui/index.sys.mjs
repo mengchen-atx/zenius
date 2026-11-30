@@ -481,7 +481,15 @@ class UiController {
         this.#refreshBadge(rec);
       },
       held: rec => this.#userPaused.has(rec.id),
-      noteUserInput: rec => service.spaces.noteUserInput?.(rec),
+      noteUserInput: (rec, browser, kind) => {
+        try {
+          service.spaces.noteUserInput?.(rec);
+        } finally {
+          // A page from before zenius started is theirs at the agent's first
+          // call: noted whatever happened above (takeover logs a throw).
+          service.noteBeforeStartInput?.(browser, kind);
+        }
+      },
       // A tab an ended task kept, for the reply that gives the task back.
       finishedTaskOf: tab => service.finishedTaskOf?.(tab) ?? null,
       noteKeptInput: (rec, browser, kind) => service.noteKeptInput?.(rec, browser, kind),

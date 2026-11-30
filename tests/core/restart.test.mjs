@@ -763,21 +763,27 @@ const guardsIn = (space, page) => h.chrome(`${TAB} return ctx.content(t.linkedBr
  * through the parent like OS input, as the input suite's harness plays them
  * (tests/input/harness.mjs). Each waits first until the page takes a
  * person's input (tests/lib/user-input.mjs): a click right after the agent's
- * first call loaded the page again (the settle's page.goto) was lost.
+ * first call loaded the page again (the settle's page.goto) was lost. With
+ * wait false the click goes at once, for one Gecko keeps from the page. The
+ * click is in Zen when the helper returns (isAsyncEnabled false), so the
+ * agent's call after it comes after it there too; the page may not have it
+ * yet.
  */
-const userClicks = (space, page, selector) =>
+const userClicks = (space, page, selector, { wait = true } = {}) =>
   h.chrome(
     `${TAB} const browser = t.linkedBrowser;
      if (win.gBrowser.selectedBrowser !== browser) throw new Error("the page isn't shown");
-     ${untilTakesInput("browser.browsingContext")}
+     if (arg.wait) {
+       ${untilTakesInput("browser.browsingContext")}
+     }
      const p = await ctx.content(browser.browsingContext, "dev#evalContent", { privileged: false,
        code: "const r = document.querySelector(" + JSON.stringify(arg.selector) + ").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 };" });
      const r = browser.getBoundingClientRect();
      for (const type of ["mousedown", "mouseup"]) {
-       win.synthesizeMouseEvent(type, r.x + p.x, r.y + p.y, { button: 0, buttons: type === "mousedown" ? 1 : 0, clickCount: 1 }, { isDOMEventSynthesized: false });
+       win.synthesizeMouseEvent(type, r.x + p.x, r.y + p.y, { button: 0, buttons: type === "mousedown" ? 1 : 0, clickCount: 1 }, { isDOMEventSynthesized: false, isAsyncEnabled: false });
      }
      return true;`,
-    { space, page, selector }
+    { space, page, selector, wait }
   );
 const userPresses = (space, page, keys) =>
   h.chrome(
@@ -804,8 +810,9 @@ const stash = (space, page, key) => h.chrome(`${TAB} win.__zrTabs ??= {}; win.__
 const stashed = key =>
   h.chrome(
     `const t = win.__zrTabs[arg];
-     const bc = t.linkedBrowser.browsingContext;
-     const value = await ctx.content(bc, "dev#evalContent", { code: "return document.querySelector('input[name=nickname]')?.value ?? null;", privileged: false }).catch(() => null);
+     // A closed tab has no browser: it reads as closed, with nothing in it.
+     const bc = t.linkedBrowser?.browsingContext ?? null;
+     const value = bc ? await ctx.content(bc, "dev#evalContent", { code: "return document.querySelector('input[name=nickname]')?.value ?? null;", privileged: false }).catch(() => null) : null;
      return { open: t.isConnected && !t.closing, doc: bc?.currentWindowGlobal?.innerWindowId ?? null, value, task: ctx.pages.forTab(t)?.spaceId ?? null };`,
     key
   );
@@ -987,6 +994,70 @@ test("an agent's tab shown at the quit that the user clicked in, or went elsewhe
     await loadedAt(space, "p1", "t3n-elsewhere");
     assertTheirs(await refusalOf("page.url", { space, page: "p1" }), "navigated");
     assert.equal((await stashed("t3n")).task, null);
+  } finally {
+    await userGoesHome().catch(() => {});
+    await unstash().catch(() => {});
+    if (space) {
+      await h.remove(space).catch(() => {});
+    }
+  }
+});
+
+// The before-start gate asks the page what the user did there, and the page
+// can lack a click zenius saw enter Zen: one still on its way when the gate
+// asks, or one Gecko keeps from the page as too soon after its load (against
+// clickjacking: dom.input_events.security.*). Set long, the delay keeps
+// every person's click from the page, which the gate's question can't see.
+const INPUT_DELAY = "dom.input_events.security.minTimeElapsedInMS";
+/** Has the page had a person's click or key (its user activation)? */
+const activatedIn = (space, page) => inPage(space, page, "return navigator.userActivation.hasBeenActive;");
+const UI_MODULE = `const UI = ChromeUtils.importESModule("chrome://userscripts/content/zenius/ui/index.sys.mjs").ZeniusUI;`;
+/** The tasks panel's Pause and Resume, as the user presses them. */
+const userPausesTask = space => h.chrome(`${UI_MODULE} UI.pauseByUser(ctx.spaces.get(arg)); return ctx.spaces.get(arg).paused;`, space);
+const userResumesTask = space => h.chrome(`${UI_MODULE} await UI.resumeByUser(ctx.spaces.get(arg)); return true;`, space);
+
+test("an agent's tab shown at the quit that the user clicked in, a click Gecko kept from the page: theirs, by the click zenius saw", async () => {
+  let space = null;
+  try {
+    space = await shownAtStart("restart before start click kept", "t3k");
+    await stash(space, "p1", "t3k");
+    await h.chrome("Services.prefs.setIntPref(arg, 600000); return true;", INPUT_DELAY);
+    await userClicks(space, "p1", "body", { wait: false });
+    // Long enough for a click Gecko passed on to have reached the page.
+    await sleep(300);
+    assert.equal(await activatedIn(space, "p1"), false, "the premise: the page never had the click");
+    assertTheirs(await refusalOf("page.title", { space, page: "p1" }), "clicked");
+    assert.equal((await stashed("t3k")).task, null);
+  } finally {
+    await h.chrome("Services.prefs.clearUserPref(arg); return true;", INPUT_DELAY).catch(() => {});
+    await userGoesHome().catch(() => {});
+    await unstash().catch(() => {});
+    if (space) {
+      await h.remove(space).catch(() => {});
+    }
+  }
+});
+
+test("an agent's tab shown at the quit that the user clicked in while their pause held the agent's first call: theirs, as the call looks again before it loads the page", async () => {
+  let space = null;
+  try {
+    space = await shownAtStart("restart before start paused", "t3p");
+    await stash(space, "p1", "t3p");
+    assert.equal(await userPausesTask(space), true);
+    // Untouched when it asks, so the call would load the page again, which
+    // the pause holds; the page stays the user's to use meanwhile.
+    let settled = false;
+    const refused = refusalOf("page.title", { space, page: "p1" }).finally(() => {
+      settled = true;
+    });
+    // Awaited below; a failed check before that leaves no stray rejection.
+    refused.catch(() => {});
+    await sleep(1000);
+    assert.equal(settled, false, "the premise: the pause holds the agent's call");
+    await userClicks(space, "p1", "body");
+    await userResumesTask(space);
+    assertTheirs(await refused, "clicked");
+    assert.equal((await stashed("t3p")).task, null);
   } finally {
     await userGoesHome().catch(() => {});
     await unstash().catch(() => {});
@@ -1235,6 +1306,31 @@ test("an agent's tab shown at the quit that the user typed in, when the agent's 
     // with no task live, the window creator is the app's again.
     await h.until(async () => !(await popupGuardOn()), 5000);
   } finally {
+    await userGoesHome().catch(() => {});
+    await unstash().catch(() => {});
+    if (space) {
+      await h.remove(space).catch(() => {});
+    }
+  }
+});
+
+test("an agent's tab shown at the quit that the user clicked in, a click Gecko kept from the page, when the agent's finish would close it: it stays open, the user's", async () => {
+  let space = null;
+  try {
+    space = await shownAtStart("restart before start finish click kept", "t9k");
+    await stash(space, "p1", "t9k");
+    await h.chrome("Services.prefs.setIntPref(arg, 600000); return true;", INPUT_DELAY);
+    await userClicks(space, "p1", "body", { wait: false });
+    await sleep(300);
+    assert.equal(await activatedIn(space, "p1"), false, "the premise: the page never had the click");
+    await userGoesHome();
+    // Resolve the takeover prompt the click opened: the user lets the agent go on.
+    await h.chrome(`${UI_MODULE} UI?.takeover?.resolve(arg, "continue"); return true;`, space);
+    await h.call("spaces.finish", { space, keep: [] });
+    const kept = await stashed("t9k");
+    assert.deepEqual({ open: kept.open, task: kept.task }, { open: true, task: null }, "the user's tab stays, out of the task");
+  } finally {
+    await h.chrome("Services.prefs.clearUserPref(arg); return true;", INPUT_DELAY).catch(() => {});
     await userGoesHome().catch(() => {});
     await unstash().catch(() => {});
     if (space) {

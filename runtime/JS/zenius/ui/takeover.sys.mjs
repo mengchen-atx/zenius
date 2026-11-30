@@ -152,9 +152,11 @@ function keyCounts(e, mac) {
  *   called when a prompt opens or closes
  * @property {(rec: object) => boolean} [held]
  *   true while the user has paused the Space: input then opens no prompt
- * @property {(rec: object) => void} [noteUserInput]
+ * @property {(rec: object, browser: Element, kind: "clicked"|"typed") => void} [noteUserInput]
  *   the user's real input reached one of the task's pages, whatever its
- *   ownership (the core's spaces.noteUserInput)
+ *   ownership (the core's spaces.noteUserInput); for a page whose document
+ *   Zen loaded before zenius started, it's theirs at the agent's first call
+ *   (the core's noteBeforeStartInput)
  * @property {(tab: Element) => (object|null)} [finishedTaskOf]
  *   the ended task that kept `tab` open at its finish, or null (the core's
  *   finishedTaskOf, which follows a page moved to another window)
@@ -301,7 +303,7 @@ export class Takeover {
     // handed to the user, waits until 10 s after the user's last real input
     // there (the core keeps the time).
     try {
-      this.host.noteUserInput?.(hit.rec);
+      this.host.noteUserInput?.(hit.rec, browser, kind === "key" ? "typed" : "clicked");
     } catch (e) {
       console.error("[zenius] noting the user's input failed", e);
     }

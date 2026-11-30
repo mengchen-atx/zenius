@@ -1009,7 +1009,9 @@ class Service {
   /**
    * Page record → its top document as the restart rebuild found it, loaded
    * by Zen before zenius started (topDocOf), with settled once the agent's
-   * first call has dealt with it (#beforeStartGate).
+   * first call has dealt with it (#beforeStartGate), and input: "clicked"
+   * or "typed" once zenius has seen the user's input reach that document
+   * (noteBeforeStartInput).
    */
   #beforeStart = new WeakMap();
 
@@ -1018,10 +1020,11 @@ class Service {
 
   /**
    * Restored task pages whose top document the restart rebuild didn't see
-   * (none yet, or the initial one), page record → { run, replaced }: the
-   * check under way (#checkRestored), or null until one other than the
-   * initial document is there to ask; and whether a call of the agent's
-   * replaced the page or gave it up meanwhile (#beforeStartGate).
+   * (none yet, or the initial one), page record → { run, replaced, input }:
+   * the check under way (#checkRestored), or null until one other than the
+   * initial document is there to ask; whether a call of the agent's
+   * replaced the page or gave it up meanwhile (#beforeStartGate); and the
+   * user's input zenius saw meanwhile (noteBeforeStartInput).
    */
   #restoredUnseen = new Map();
 
@@ -2852,8 +2855,9 @@ class Service {
           // One from before the task set: its guards now, and the gate.
           // Settled already when the agent's own call replaced the page, so
           // its next call doesn't take that load for a navigation; Back to
-          // this document still brings the gate back.
-          this.#beforeStart.set(page, entry.replaced ? { ...top, settled: true } : top);
+          // this document still brings the gate back. Else the gate counts
+          // the user's input zenius saw before the document reached it.
+          this.#beforeStart.set(page, entry.replaced ? { ...top, settled: true } : { ...top, input: entry.input });
           let rec = null;
           try {
             rec = this.spaces.get(page.spaceId);
@@ -2986,7 +2990,13 @@ class Service {
     const rec = this.spaces.get(params.space);
     // Another top document at the first call: a navigation, the user's or
     // the page's own, which counts as a kept page's does (#notBackWhy).
-    const why = now.doc !== before.doc ? "navigated" : await this.#userInputIn(tab.linkedBrowser);
+    // Else the user's input, as the page holds it and as zenius saw it enter
+    // Zen (noteBeforeStartInput). The page can lack input zenius saw: one
+    // still on its way when the page answers, or a click Gecko keeps from a
+    // page as too soon after its load. zenius's record is read after the
+    // page answers, so input that came meanwhile counts too.
+    const why =
+      now.doc !== before.doc ? "navigated" : strongerInput(await this.#userInputIn(tab.linkedBrowser), this.#beforeStart.get(page)?.input);
     if (why) {
       throw this.#leaveToUser(rec, page, tab, why, before);
     }
@@ -3003,6 +3013,26 @@ class Service {
         `page ${page.label} loaded before zenius started, and the page it shows, ${uri.spec}, isn't one agents can load, so zenius can't load it again for ${method}: page.goto() a web URL first, or ask the user to open the page.`,
         { ...e.data, page: page.label, reason: "before_start" }
       );
+    }
+    // A pause holds the load below: the user's own, from the tasks panel, or
+    // the takeover prompt their input opens. The page is theirs to use
+    // meanwhile, so the gate waits the pause out and looks again: the load
+    // never takes what they did there, nor replaces a page they went to.
+    let agents = true;
+    try {
+      await this.spaces.gate(rec, "mutate");
+    } catch {
+      // No longer the agent's to act in: the load's own control gate says so.
+      agents = false;
+    }
+    const entry = this.#beforeStart.get(page);
+    const shown = this.pages.tabFor(page);
+    // Not when an unload took the document (its entry goes with it).
+    if (agents && entry && shown?.linkedBrowser && this.pages.forTab(shown) === page) {
+      const late = topDocOf(shown.linkedBrowser).doc !== entry.doc ? "navigated" : (entry.input ?? null);
+      if (late) {
+        throw this.#leaveToUser(rec, page, shown, late, before);
+      }
     }
     const timeout = Number.isFinite(params.options?.timeout) ? { timeout: params.options.timeout } : {};
     this.#beforeStartLoads.add(page);
@@ -3121,7 +3151,10 @@ class Service {
       if (now.doc !== before.doc && before.settled) {
         continue;
       }
-      const why = now.doc !== before.doc ? "navigated" : await this.#userInputIn(tab.linkedBrowser);
+      // Touched as the gate counts it: zenius's record of the user's input
+      // too, read after the page answers (#settleBeforeStart).
+      const why =
+        now.doc !== before.doc ? "navigated" : strongerInput(await this.#userInputIn(tab.linkedBrowser), this.#beforeStart.get(page)?.input);
       if (why && this.pages.forTab(tab) === page) {
         this.#leaveToUser(rec, page, tab, why, before);
         left.push(page.label);
@@ -3544,6 +3577,37 @@ class Service {
       kept.why = kind;
       log(`a finished task's kept page was ${kind} in: it stays the user's`);
       this.publishAgentBrowsers();
+    }
+  }
+
+  /**
+   * The user's real input reached a task's page (zen-ui's takeover
+   * listener), seen as it entered Zen, before the page has it. For a page
+   * whose document Zen loaded before zenius started, the before-start gate
+   * counts it beside what the page holds (#settleBeforeStart): the page may
+   * not have the input yet when the gate asks, or ever, as Gecko keeps a
+   * click that comes too soon after a load from the page. Typing outweighs
+   * a click.
+   *
+   * @param {Element} browser
+   * @param {"clicked"|"typed"} kind
+   */
+  noteBeforeStartInput(browser, kind) {
+    if (kind !== "clicked" && kind !== "typed") {
+      return;
+    }
+    // Not ownerGlobal: zenius's module scope doesn't see it.
+    const tab = browser?.ownerDocument?.defaultView?.gBrowser?.getTabForBrowser?.(browser) ?? null;
+    const page = tab ? this.pages.forTab(tab) : null;
+    if (!page) {
+      return;
+    }
+    const before = this.#beforeStart.get(page);
+    // Input in that document only: Back to it brings the gate back, and
+    // with it what the user did there.
+    const entry = before ? (topDocOf(browser).doc === before.doc ? before : null) : this.#restoredUnseen.get(page);
+    if (entry) {
+      entry.input = strongerInput(entry.input, kind);
     }
   }
 
@@ -4675,6 +4739,11 @@ function topDocOf(browser) {
     url = browser.currentURI?.spec ?? "";
   } catch {}
   return { doc, url, index };
+}
+
+/** The user's input in a page from before the start, as the gate names it: typing outweighs a click. */
+function strongerInput(a, b) {
+  return a === "typed" || b === "typed" ? "typed" : (a ?? b ?? null);
 }
 
 /** The same top document at the same entry and address, both known. */

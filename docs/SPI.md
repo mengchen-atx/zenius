@@ -1177,14 +1177,33 @@ page gate (a frame's, `pages.close`).
     counts as typed: the session saves its whole body and puts it back.
   - The agent's own text from before the quit, which the session put back,
     counts as the user's too. So does a frame that doesn't answer.
+  - What zenius saw counts too. The takeover listener sees each real
+    input to a task page as it enters Zen, before the page has it, and the
+    core keeps `clicked` or `typed` for a page whose document is from
+    before the start (`noteBeforeStartInput`, typing outweighing a click).
+    The page alone can miss input: one still on its way when the page
+    answers, and a click Gecko keeps from a page as too soon after its load
+    (`dom.input_events.security.*`). That's a race between the gate and
+    the user's input, on any build: not a Zen 1.25b change. A test's click
+    just before the agent's first call lost it on the Mac's 1.25b, and on
+    Linux, on both builds, with the delay set long
+    (tests/core/restart.test.mjs).
+    The gate reads zenius's record after the page answers, so input that
+    came meanwhile counts.
 - Otherwise it loads again first, as an unloaded page does: the I5 check
-  on its URL, then `page.goto` as the agent's load. `page.goto`,
-  `pages.close` and `pages.release` go on as they are, since they replace
-  the document or give it up. If the agent's Back brings that document
-  back, the gate runs again.
+  on its URL, then `page.goto` as the agent's load. A pause holds that
+  load (the user's own, from the tasks panel, or the takeover prompt their
+  input opened) while the page is theirs to use, so the gate waits it out
+  and looks again, at zenius's record and for another document, before it
+  loads. The load is a new document in place of the history entry: the old
+  one's field values don't come with it, as a reload would bring them.
+  `page.goto`, `pages.close` and `pages.release` go on as they are, since
+  they replace the document or give it up. If the agent's Back brings that
+  document back, the gate runs again.
 - `spaces.handOff` settles its front page the same way first, so the user
   works in a guarded document. `spaces.finish` first lets each touched page
-  leave, so its close never costs the user their input.
+  leave, touched as the gate counts it, zenius's record included, so its
+  close never costs the user their input.
 - At a hand back, a page whose document from before the start the user
   replaced during the hold is settled: by their navigation, or the secret
   step's blank. One that still shows that document waits for the agent's
