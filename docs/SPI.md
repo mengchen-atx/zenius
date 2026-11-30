@@ -1013,7 +1013,12 @@ client connects (the server's `onOpen`, before the client's first frame):
   `space` counts, and saved at most once a minute per task.
 - `service.closeIdleTask(rec)` closes it as `finish({keep: []})` does
   (`finishTask` in `methods/spaces.sys.mjs`), waiting closes included: the
-  auto-close and the panel's one-click close.
+  auto-close and the panel's one-click close. Like the agent's finish, it
+  first lets each page from before the start that the user touched leave
+  the task (`leaveTouchedBeforeStart`; "Documents from before the start",
+  below), and closes once that check has answered: the auto-close then
+  closes the task only if it's still idle, and a check that fails closes
+  nothing.
 
 **Which tabs a task has (built).** `pages.tabsOf(rec)`: a workspace
 record's are every tab in its workspace; a task's are its pages and the
@@ -1203,7 +1208,10 @@ page gate (a frame's, `pages.close`).
 - `spaces.handOff` settles its front page the same way first, so the user
   works in a guarded document. `spaces.finish` first lets each touched page
   leave, touched as the gate counts it, zenius's record included, so its
-  close never costs the user their input.
+  close never costs the user their input. The idle close (`closeIdleTask`:
+  the auto-close and the panel's close) does the same first, waits as a
+  finish does for a restored document still to come, and closes nothing
+  if that wait runs out.
 - At a hand back, a page whose document from before the start the user
   replaced during the hold is settled: by their navigation, or the secret
   step's blank. One that still shows that document waits for the agent's

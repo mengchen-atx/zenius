@@ -1339,6 +1339,40 @@ test("an agent's tab shown at the quit that the user clicked in, a click Gecko k
   }
 });
 
+test("an agent's tab shown at the quit that the user typed in, when the idle auto-close ends its task: it stays open, the user's, with their text", async () => {
+  let space = null;
+  try {
+    space = await shownAtStart("restart before start idle close", "t9i");
+    await stash(space, "p1", "t9i");
+    await userClicks(space, "p1", "input[name=nickname]");
+    await userPresses(space, "p1", "mine");
+    await h.until(async () => (await stashed("t9i")).value === "mine", 10000);
+    await userGoesHome();
+    // The user lets the agent go on from the takeover prompt their typing
+    // opened; a paused task isn't idle.
+    await h.chrome(`${UI_MODULE} UI?.takeover?.resolve(arg, "continue"); return true;`, space);
+    await h.until(async () => !(await h.chrome("return ctx.spaces.get(arg).paused;", space)), 5000);
+    // No client has named the task for two hours, with the auto-close at
+    // one: the next client's connect ends it.
+    await h.chrome(
+      `Services.prefs.setIntPref("zenius.autoCloseHours", 1);
+       ctx.spaces.get(arg).lastNamedAt = Date.now() - 2 * 3_600_000;
+       return true;`,
+      space
+    );
+    await (await connect(h.instance, { callTimeout: 30000 })).close();
+    await h.until(async () => !(await listedIds()).includes(space), 10000);
+    assert.deepEqual({ ...(await stashed("t9i")), doc: null }, { open: true, doc: null, value: "mine", task: null }, "the user's tab stays, with their text");
+  } finally {
+    await h.chrome(`Services.prefs.clearUserPref("zenius.autoCloseHours"); return true;`).catch(() => {});
+    await userGoesHome().catch(() => {});
+    await unstash().catch(() => {});
+    if (space) {
+      await h.remove(space).catch(() => {});
+    }
+  }
+});
+
 test("an agent's tab shown at the quit that the user unloads and views again before the agent's first call: the call goes on, in the document guarded from its first script", async () => {
   let space = null;
   try {

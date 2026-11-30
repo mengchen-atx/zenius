@@ -3267,13 +3267,35 @@ class Service {
 
   /**
    * Close a task as finish({keep: []}) would, with §3.5's waiting closes:
-   * the auto-close, and the panel's close of an idle task.
+   * the auto-close, and the panel's close of an idle task. A page still
+   * showing what Zen loaded before zenius started, which the user touched
+   * since, leaves the task first, as at the agent's finish, so the close
+   * never costs them their input. Only a task with such a page waits for
+   * that check (leaveTouchedBeforeStart).
    *
-   * @returns {object} finish's receipt
+   * @param {object} rec
+   * @param {{ifIdle?: boolean}} [opts]  ifIdle: after that wait, close the
+   *   task only if it's still idle (the auto-close)
+   * @returns {object|Promise<object|null>} finish's receipt, or after the
+   *   wait a promise of it, or of null when it didn't close
    */
-  closeIdleTask(rec) {
-    const { finishTask } = ChromeUtils.importESModule(`${BASE_URL}methods/spaces.sys.mjs`);
-    return finishTask(this.#makeCtx("spaces.finish", null), rec, []);
+  closeIdleTask(rec, { ifIdle = false } = {}) {
+    const finish = () => {
+      const { finishTask } = ChromeUtils.importESModule(`${BASE_URL}methods/spaces.sys.mjs`);
+      return finishTask(this.#makeCtx("spaces.finish", null), rec, []);
+    };
+    const leaving = this.leaveTouchedBeforeStart(rec);
+    if (!leaving) {
+      return finish();
+    }
+    // A check that fails (a restored document that never came) closes
+    // nothing: the next auto-close, or the user, tries again.
+    return leaving
+      .then(() => (rec.gone || (ifIdle && !this.isIdleTask(rec)) ? null : finish()))
+      .catch(e => {
+        log(`closing idle task ${rec.id} failed: ${e?.message}`);
+        return null;
+      });
   }
 
   /** At Zen start and when a client connects. No timer: an idle Zen stays idle (I4). */
@@ -3286,7 +3308,12 @@ class Service {
     for (const rec of this.spaces.records()) {
       if (this.isIdleTask(rec, now)) {
         try {
-          this.closeIdleTask(rec);
+          const closing = this.closeIdleTask(rec, { ifIdle: true });
+          if (typeof closing?.then === "function") {
+            // It closes once the user's pages from before the start have left it.
+            closing.then(receipt => receipt && log(`auto-closed idle task ${rec.id}, after the check of its pages from before the start`));
+            continue;
+          }
           closed.push(rec.id);
         } catch (e) {
           log("auto-close failed", rec.id, e.message);
