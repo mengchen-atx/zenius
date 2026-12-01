@@ -5077,12 +5077,16 @@ offer it in Zen (PROTOCOL, "The update prompt").
 - `methods/update.sys.mjs` serves `update.offer` and `update.withdraw`
   (access and I5 class `none`). `zenius update offer|withdraw` calls them,
   and agents' help and the Skill don't list it (`sdk/test/update.test.ts`).
-- Quit and update, and the row, call the notification's main action: the
-  marker, then `canQuitApplication(undefined, "appmenu")` and
-  `Services.startup.quit(eAttemptQuit)`, Cmd-Q's steps (`goQuitApplication`
-  in `globalOverlay.js` wants the key's event). The UI tests replace the
-  quit (`updatePrompt.quitZen`) and the clock (`updatePrompt.now`);
-  `tests/core/update-quit.test.mjs` quits for real.
+- Quit and update, and the row, call the notification's main action:
+  `pending.json` again (a waiter that stopped took it away: then the offer
+  goes, and Zen stays open), the marker, then
+  `canQuitApplication(undefined, "appmenu")` and
+  `Services.startup.quit(eAttemptQuit)`, the app menu's Quit
+  (`goQuitApplication` in `globalOverlay.js` wants the menu's event). Cmd-Q's
+  source, `"shortcut"`, would add the "Quit Zen?" question of
+  `browser.warnOnQuitShortcut`, which the click has answered. The UI tests
+  replace the quit (`updatePrompt.quitZen`) and the clock
+  (`updatePrompt.now`); `tests/core/update-quit.test.mjs` quits for real.
 - Zen 1.25b always reopens its windows at start, but keeps their unpinned
   tabs only when `browser.startup.page` is 3, its default, or right after a
   Zen update (`ZenSessionManager`), and
@@ -5235,11 +5239,13 @@ daily profile):
   socket.
 - `~/.zenius/selfcheck/default/<time>/`: one self-check run's
   `summary.json` and PNGs, made only when a run starts.
-- `~/.zenius/update/` (0700), only while an installer offers a release
+- `~/.zenius/update/` (0700), from an installer's first offer on
   (PROTOCOL, "The update prompt"): the installer's `pending.json`, which
-  names the release it waits to install; `prompted.json`, when the prompt
-  last showed or was put off; `quit.json`, the marker a click on Quit and
-  update leaves for the installer.
+  names the release it waits to install, and which the installer removes
+  when it stops waiting; the runtime's `prompted.json`, when the prompt last
+  showed or was put off, kept for the day's wait; `quit.json`, the marker a
+  click on Quit and update leaves for the installer, which removes it once
+  it has read it (a cancelled quit takes it back).
 - zenius follows no link below `~/.zenius`: a folder of its own that is a
   link stops the runtime from making it (no socket then, or no saved
   Spaces), and its records go to a fresh temporary file made exclusively,

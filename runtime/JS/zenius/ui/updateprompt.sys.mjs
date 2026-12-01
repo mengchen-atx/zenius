@@ -4,13 +4,15 @@
 // puts the doorhanger up at the menu button, and after Not now Zen's update
 // badge stays on that button and a row sits at the top of the app menu.
 //
-// Quit and update quits Zen the way Cmd-Q does, after leaving a marker for the
-// waiter, which installs the release and reopens Zen. Zen saves its session
-// as at any quit, and its own setting decides what comes back: the words
-// promise the tabs only when it keeps them (restoresTabs). Nothing else here
-// quits Zen. The prompt shows only for the release the waiter names in
-// <home>/update/pending.json, so no other client can put up a prompt whose
-// click would quit Zen with nothing to install.
+// Quit and update quits Zen the way the app menu's Quit does, after leaving a
+// marker for the waiter, which installs the release and reopens Zen. Zen
+// saves its session as at any quit, and its own setting decides what comes
+// back: the words promise the tabs only when it keeps them (restoresTabs).
+// Nothing else here quits Zen. The prompt shows only for the release the
+// waiter names in <home>/update/pending.json, so no other client can put up a
+// prompt whose click would quit Zen with nothing to install, and the click
+// reads that file again, so a prompt left up by a waiter that stopped goes
+// away instead of quitting Zen.
 
 import { AppMenuNotifications } from "resource://gre/modules/AppMenuNotifications.sys.mjs";
 import { PrivateBrowsingUtils } from "resource://gre/modules/PrivateBrowsingUtils.sys.mjs";
@@ -166,7 +168,7 @@ export class UpdatePrompt {
     this.running = running;
     // Seams the UI tests replace; nothing else does.
     this.now = () => Date.now();
-    this.quitZen = quitLikeCmdQ;
+    this.quitZen = quitLikeAppMenu;
   }
 
   get #dir() {
@@ -283,7 +285,7 @@ export class UpdatePrompt {
     sheeted.delete(win);
   }
 
-  /** Everything away (tests, and the runtime's own unload). */
+  /** Everything away, as before the first offer: the UI suite's last test and its after(). */
   uninstall() {
     this.withdraw();
     for (const win of [...this.#windows]) {
@@ -446,12 +448,23 @@ export class UpdatePrompt {
   }
 
   /**
-   * Quit and update. The marker first, so the waiter knows the quit is the
-   * user's click; then Cmd-Q's own steps, so Zen saves its session as at any
-   * quit. A quit Zen's checks cancel (a page's "Leave page?", a download)
-   * takes the marker back and leaves the badge.
+   * Quit and update. pending.json first: a waiter that stopped without
+   * reaching Zen to withdraw still took its file away, and with no waiter the
+   * quit would leave Zen closed, with nothing installed and no one to reopen
+   * it, so the offer goes instead. Then the marker, so the waiter knows the
+   * quit is the user's click; then the app menu's Quit, so Zen saves its
+   * session as at any quit. A quit Zen's checks cancel (a page's "Leave
+   * page?", a download) takes the marker back and leaves the badge.
    */
   async #quitForUpdate(win, version) {
+    const pending = await readJSON(PathUtils.join(this.#dir, "pending.json"));
+    if (pending?.version !== version) {
+      log(`update: the installer no longer waits to install zenius ${version}, so Zen stays open and the offer goes`);
+      if (this.#version === version) {
+        this.withdraw();
+      }
+      return;
+    }
     const marker = PathUtils.join(this.#dir, "quit.json");
     try {
       await ensurePrivateDir(this.#dir, this.home);
@@ -492,14 +505,16 @@ function rowOf(win) {
 }
 
 /**
- * Cmd-Q's own steps (globalOverlay.js, goQuitApplication, which wants the
- * key event): Zen's quit checks, which may cancel, then the attempt, which a
- * window may refuse.
+ * The app menu's Quit (globalOverlay.js, goQuitApplication, which wants the
+ * menu's event): Zen's quit checks, which may cancel, then the attempt, which
+ * a window may refuse. Cmd-Q takes the same steps with the source
+ * "shortcut", which adds the "Quit Zen?" question of
+ * browser.warnOnQuitShortcut; the click on Quit and update has answered it.
  *
  * @param {Window} win
  * @returns {boolean} whether Zen is quitting
  */
-function quitLikeCmdQ(win) {
+function quitLikeAppMenu(win) {
   if (!win.canQuitApplication(undefined, "appmenu")) {
     return false;
   }

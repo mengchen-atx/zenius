@@ -3,10 +3,11 @@
 // shows its own pending update. An offer is refused unless the waiter's
 // pending.json names that release; Not now leaves Zen's update badge and the
 // menu's row; the doorhanger comes back after a day; Quit and update leaves
-// the marker, then quits through Cmd-Q's steps: here a stub, never Zen's own
-// quit (tests/core/update-quit.test.mjs quits for real). The words promise
-// the tabs only when Zen's setting brings them back. Everything is put back
-// in after().
+// the marker, then quits as the app menu's Quit does: here a stub, never
+// Zen's own quit (tests/core/update-quit.test.mjs quits for real), and after
+// the waiter stopped, the click takes the offer away instead. The words
+// promise the tabs only when Zen's setting brings them back. uninstall()
+// takes every part out again, as after() does.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
@@ -81,7 +82,7 @@ before(async () => {
 
 after(async () => {
   await chrome(`
-    P.withdraw();
+    P.uninstall();
     if (P.__quit) P.quitZen = P.__quit;
     if (P.__now) P.now = P.__now;
     if (P.__page === null) Services.prefs.clearUserPref(arg.page);
@@ -160,7 +161,7 @@ test("never over another prompt in the app menu, such as Zen's own update", asyn
   assert.deepEqual(own, { dismissed: false, open: "open" }, "Zen's own prompt stays up");
 });
 
-test("Quit and update leaves the marker, then quits by Cmd-Q's steps; a cancelled quit takes it back", async () => {
+test("Quit and update leaves the marker, then quits as the app menu's Quit does; a cancelled quit takes it back", async () => {
   // Cancelled: Zen's quit checks said no.
   await fresh();
   await chrome(`
@@ -203,6 +204,33 @@ test("Quit and update leaves the marker, then quits by Cmd-Q's steps; a cancelle
   assert.ok(marker.at >= at - 1 && marker.at <= Math.floor(Date.now() / 1000) + 1, quitting.text);
   assert.match(quitting.text, /^\{"version":"99\.0\.0","at":\d+\}$/, "compact, as the waiter's sed reads it");
   assert.deepEqual(quitting.prefs, [], "no session pref changes: Zen's own setting decides what comes back");
+});
+
+test("Quit and update after the waiter stopped takes the offer away, and Zen stays open", async () => {
+  // The waiter took its pending.json away but couldn't reach Zen to withdraw.
+  await fresh();
+  await chrome(`
+    P.calls = [];
+    P.quitZen = () => { P.calls.push(1); return true; };
+  `);
+  assert.deepEqual(await offer(VERSION), { shown: "prompt" });
+  await pending(null);
+  try {
+    await press("button");
+    const r = await chrome(`
+      await until(() => P.state().shown === "none");
+      await sleep(200);
+      return {
+        calls: P.calls.length,
+        marker: await IOUtils.exists(PathUtils.join(arg.home, "update", "quit.json")),
+        badge: win.PanelUI.menuButton.getAttribute("badge-status"),
+        row: row()?.hidden,
+      };
+    `);
+    assert.deepEqual(r, { calls: 0, marker: false, badge: null, row: true });
+  } finally {
+    await pending(VERSION);
+  }
 });
 
 test("the words promise the tabs only when Zen's setting brings them back", async () => {
@@ -278,4 +306,19 @@ test("withdraw takes the prompt, the badge and the row away", async () => {
   assert.equal(s.badge, null);
   assert.equal(s.row?.hidden, true);
   assert.deepEqual(await h.call("update.withdraw", {}), { removed: false });
+});
+
+test("uninstall takes the doorhanger and the row out of every window, and a later offer brings them back", async () => {
+  await offer(VERSION);
+  const gone = await chrome(`
+    P.uninstall();
+    await sleep(200);
+    return { popup: !!popup(), row: !!row(), shown: P.state().shown, badge: win.PanelUI.menuButton.getAttribute("badge-status") };
+  `);
+  assert.deepEqual(gone, { popup: false, row: false, shown: "none", badge: null });
+  await offer(VERSION);
+  const back = await state();
+  assert.notEqual(back.shown, "none");
+  assert.equal(back.row?.hidden, false, "the row is made again");
+  await chrome(`P.uninstall();`);
 });

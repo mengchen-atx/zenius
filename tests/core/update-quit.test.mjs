@@ -1,9 +1,9 @@
 // The update prompt's Quit and update, for real: the UI suite
 // (tests/ux/updateprompt.test.mjs) stubs the quit. Here the click quits Zen
-// by itself, through Cmd-Q's steps, and leaves the waiter's marker. Zen saves
-// its session as at any quit, so its next start, with Zen's default
-// browser.startup.page 3 (the dev profile's is 0), brings back a tab opened
-// just before the click, which only that quit's save can hold.
+// by itself, as the app menu's Quit does, and leaves the waiter's marker.
+// Zen saves its session as at any quit, so its next start, with Zen's
+// default browser.startup.page 3 (the dev profile's is 0), brings back a tab
+// opened just before the click, which only that quit's save can hold.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -71,7 +71,7 @@ test("Quit and update quits Zen by itself, and Zen's next start has the tab open
     win.setTimeout(() => AppMenuNotifications.callMainAction(win, n, true), 200);
     return true;
   `);
-  // Zen ends by itself, as after Cmd-Q: no kill.
+  // Zen ends by itself, as after any quit: no kill.
   for (const end = Date.now() + 30000; running() && Date.now() < end; ) {
     await sleep(250);
   }

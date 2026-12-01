@@ -1513,10 +1513,11 @@ While it waits, it can offer the release in Zen, through `zenius update
 offer <x.y.z>` (a command agents' help and the Skill don't list), and zenius
 shows it the way Zen shows its own pending update: Firefox's app-menu
 doorhanger at the menu button, "zenius <x.y.z> is ready", with Quit and
-update and Not now. After Not now, or while another doorhanger is up there
-(Zen's own update, say), Zen's update badge sits on the menu button, and a
-row at the top of the app menu does what Quit and update does. The
-doorhanger comes back a day after it last showed.
+update and Not now. After Not now, Zen's update badge sits on the menu
+button, and a row at the top of the app menu does what Quit and update
+does. While another doorhanger is up there (Zen's own update, say), the
+offer shows as that row, and as the badge once that doorhanger is put away.
+The doorhanger comes back a day after it last showed.
 
 | Method | Params | Result |
 |---|---|---|
@@ -1527,14 +1528,16 @@ doorhanger comes back a day after it last showed.
   (`{"version": "<x.y.z>", ...}`) shows. The installer writes it while it
   waits and removes it when it stops, after `update.withdraw`. An agent in
   the sandbox can't write there, so it can't put up a prompt whose click
-  would quit Zen with nothing to install.
+  would quit Zen with nothing to install. A click on Quit and update reads
+  the file again: if it no longer names the release, as when the installer
+  stopped without reaching Zen, the offer goes and Zen stays open.
 - Quit and update writes `~/.zenius/update/quit.json`,
   `{"version":"<x.y.z>","at":<epoch seconds>}` with no spaces, then quits Zen
-  as Cmd-Q does: Zen's quit checks, which may cancel (a page's "Leave
-  page?", a download), then the quit, in which Zen saves its session as at
-  any quit. A cancelled quit takes the marker back and leaves the badge. The
-  installer can take a quit with a fresh marker for its release as the
-  user's click, and open Zen again after the install.
+  as the app menu's Quit does: Zen's quit checks, which may cancel (a page's
+  "Leave page?", a download), then the quit, in which Zen saves its session
+  as at any quit. A cancelled quit takes the marker back and leaves the
+  badge. The installer can take a quit with a fresh marker for its release
+  as the user's click, and open Zen again after the install.
 - The words promise the tabs, "Quit now, and Zen opens again with your tabs
   and windows.", only when Zen's own setting brings them back
   (`browser.startup.page` 3, Zen's default). Otherwise Zen keeps only pinned
