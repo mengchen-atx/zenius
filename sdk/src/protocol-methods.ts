@@ -69,6 +69,8 @@ export const RUNTIME_METHODS: Readonly<Record<string, readonly string[]>> = {
   "calls.cancel": ["zenius mcp (a tool call its client canceled)"],
   "script.begin": ["zenius mcp (a script tool call's step)"],
   "script.end": ["zenius mcp (a script tool call's step)"],
+  "update.offer": ["zenius update offer (the installer's waiter)"],
+  "update.withdraw": ["zenius update withdraw (the installer's waiter)"],
 };
 
 /**

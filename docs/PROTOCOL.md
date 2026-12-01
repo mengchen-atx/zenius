@@ -1506,6 +1506,42 @@ the caller gets only the outcome.
 | `feedback.compose` | `{line, cli: {version, protocol, commit?, sandboxed?}, node, doctor?, source?}` | `{id, title, body}`: the report, kept under `id` for an hour, 20 at most. Each field is held to a narrow shape, and any other is left out. `line` is the one free text: its first 2,000 characters are cleaned to one line of at most 300, with links, email addresses and the home folder's path taken out. `doctor` is at most 40 `{id, status}`. `source` says who writes the report, as `spaces.create`'s says who drives a task, and is cleaned the same way: a field outside its set is left out. The runtime keeps it beside the report for the sidebar's card, never in the report's text. The runtime adds its own version and install commit, Zen's version, the OS, whether the instance is the default one, its last 20 calls from clients, oldest first, and the last one that failed since Zen started. A call keeps only its method's name, its time and its outcome (`"ok"` or the error's code): no params, results or messages. `feedback.*` calls and the status reads `zenius doctor` makes (`browser.version`, `browser.health`, `browser.methods`) aren't kept. The title is `zenius <cli.version>: <code> in <method>` for the last failed call, or `zenius <cli.version>: a problem report`. A field that doesn't fit: `ZEN_INVALID_ARGUMENT`, naming it |
 | `feedback.propose` | `{id, waitMs?}` | `{outcome, number?, url?}`: shows the report in the card and waits for the user's answer, for `waitMs` at most (default and limit 600000). `outcome` is `"posted"` or `"commented"` with the issue's `number` and `url` in zenius's repository, `"copied"`, `"deferred"` or `"discarded"`; `"pending"` when the wait ends first or the caller's connection closes. `"deferred"`: the user wants to keep working on the report with the agent before anything goes out. Nothing was sent, and the next report can show at once: compose the revision as a new report. The card stays until the user answers; proposing the same `id` again waits again, and once answered it returns that outcome at once, so an answered report never shows again by a proposal. For 10 minutes after a Discard, no report shows (the cooldown): `ZEN_FEEDBACK_DECLINED`. Only the user can end it early, by undoing the Discard in the card, which shows that report again under its `id`: a proposal of the `id` then waits again. No sidebar to show the card: `ZEN_UNSUPPORTED` at once, with `data.reason: "no_sidebar"`. Another report waits for the user: `ZEN_FEEDBACK_PENDING` |
 
+### The update prompt
+
+For an installer that waits to install a newer release at Zen's next quit.
+While it waits, it can offer the release in Zen, through `zenius update
+offer <x.y.z>` (a command agents' help and the Skill don't list), and zenius
+shows it the way Zen shows its own pending update: Firefox's app-menu
+doorhanger at the menu button, "zenius <x.y.z> is ready", with Quit and
+update and Not now. After Not now, or while another doorhanger is up there
+(Zen's own update, say), Zen's update badge sits on the menu button, and a
+row at the top of the app menu does what Quit and update does. The
+doorhanger comes back a day after it last showed.
+
+| Method | Params | Result |
+|---|---|---|
+| `update.offer` | `{version}` | `{shown}`: `"prompt"` (the doorhanger) or `"badge"` (the badge and the row). Offered again, a release already up stays as it is, but the doorhanger comes back once the day has passed. `ZEN_INVALID_ARGUMENT` when `version` isn't `x.y.z`, isn't newer than the runtime, or isn't the release `~/.zenius/update/pending.json` names |
+| `update.withdraw` | `{}` | `{removed}`: takes the doorhanger, the badge and the row away, and says whether they were up |
+
+- Only the release the installer names in `~/.zenius/update/pending.json`
+  (`{"version": "<x.y.z>", ...}`) shows. The installer writes it while it
+  waits and removes it when it stops, after `update.withdraw`. An agent in
+  the sandbox can't write there, so it can't put up a prompt whose click
+  would quit Zen with nothing to install.
+- Quit and update writes `~/.zenius/update/quit.json`,
+  `{"version":"<x.y.z>","at":<epoch seconds>}` with no spaces, then quits Zen
+  as Cmd-Q does: Zen's quit checks, which may cancel (a page's "Leave
+  page?", a download), then the quit, in which Zen saves its session as at
+  any quit. A cancelled quit takes the marker back and leaves the badge. The
+  installer can take a quit with a fresh marker for its release as the
+  user's click, and open Zen again after the install.
+- The words promise the tabs, "Quit now, and Zen opens again with your tabs
+  and windows.", only when Zen's own setting brings them back
+  (`browser.startup.page` 3, Zen's default). Otherwise Zen keeps only pinned
+  tabs at start, and the words are "Quit now, and Zen opens again."
+- `~/.zenius/update/prompted.json` keeps when the doorhanger last showed or
+  was put off, for the day.
+
 ## Errors
 
 `error.code` takes one of the values below. They mirror Ego's codes one for

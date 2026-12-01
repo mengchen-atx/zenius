@@ -18,4 +18,5 @@ export const methodModules = [
   "feedback", // the core: zenius feedback's report, for the sidebar's card
   "calls", // zen-runtime: calls.cancel, a client's request it gave up on
   "script", // zen-runtime: script.begin and script.end, a script tool call's step
+  "update", // the UI: update.offer and update.withdraw, the installer's update prompt
 ];

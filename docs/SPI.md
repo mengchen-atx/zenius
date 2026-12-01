@@ -130,7 +130,7 @@ export const methods = {
    | `mutate` | The agent must control the space; waits while a takeover prompt is open. | every method not listed below |
    | `read` | The agent must control the space; never waits. | `pages.list`, `tabs.list`, `pages.userPage`, `spaces.open`, `page.info`, `page.url`, `page.title`, `page.snapshot`, `page.screenshot`, `page.events`, `page.waitFor*`, `download.path`, `download.failure` |
    | `task` | An agent task must be in progress, even one handed to the user. | `spaces.handOff`, `spaces.setState`, `script.begin` |
-   | `none` | No gate (the method checks ownership itself, or is a tool). | `spaces.list`, `spaces.create`, `spaces.claim`, `spaces.takeOver`, `spaces.waitForControl`, `events.subscribe`, `calls.cancel`, `script.end`, `ui.state`, `browser.*`, `profiles.list`, `dev.*` |
+   | `none` | No gate (the method checks ownership itself, or is a tool). | `spaces.list`, `spaces.create`, `spaces.claim`, `spaces.takeOver`, `spaces.waitForControl`, `events.subscribe`, `calls.cancel`, `script.end`, `ui.state`, `browser.*`, `profiles.list`, `update.*`, `dev.*` |
 
    Each method module declares every method's level, `export const access
    = { "page.foo": "read" };`. `tests/core/registry.test.mjs` fails on a
@@ -5049,6 +5049,47 @@ doctor takes longer, and the proposal waits for what's left, at least
 no draft: with no card, it says so, since its agent has no folder to point
 the user to (`docs/mcp.md`).
 
+## The update prompt
+
+An installer that waits to install a newer release at Zen's next quit can
+offer it in Zen (PROTOCOL, "The update prompt").
+
+- `ui/updateprompt.sys.mjs` holds one `UpdatePrompt` per process, as
+  Firefox's `AppMenuNotifications` is one per process. Nothing in it runs
+  before the first `update.offer`. From then on it follows the browser
+  windows (`browser-delayed-startup-finished`) and the topic
+  `appMenu-notifications`.
+- It shows the release with `AppMenuNotifications.showNotification`, id
+  `zenius-update`, so each window's `PanelUI` draws it as Zen draws its own
+  update: the doorhanger in the window in front, the badge elsewhere and
+  after Not now. Each window gets three things. The doorhanger's element,
+  `appMenu-zenius-update-notification`, which `PanelUI` looks up by that
+  id. A row at the top of the app menu's main view, after Zen's own update
+  row. And a sheet that gives zenius's id Zen's update icon and badge, which
+  Zen's styles name only for Firefox's update ids.
+- The row is made while the menu's views may still wait in their template
+  (`appMenu-viewCache`), outside the document, and it moves into the
+  document with them when the menu first opens. Until then a click on it
+  goes nowhere, and its `ownerGlobal` stays undefined even after the move,
+  so its command listener takes the window from `event.currentTarget`.
+- A new doorhanger would put away one that's up, so zenius's shows as the
+  badge while another app-menu doorhanger is up, such as Zen's own update.
+- `methods/update.sys.mjs` serves `update.offer` and `update.withdraw`
+  (access and I5 class `none`). `zenius update offer|withdraw` calls them,
+  and agents' help and the Skill don't list it (`sdk/test/update.test.ts`).
+- Quit and update, and the row, call the notification's main action: the
+  marker, then `canQuitApplication(undefined, "appmenu")` and
+  `Services.startup.quit(eAttemptQuit)`, Cmd-Q's steps (`goQuitApplication`
+  in `globalOverlay.js` wants the key's event). The UI tests replace the
+  quit (`updatePrompt.quitZen`) and the clock (`updatePrompt.now`);
+  `tests/core/update-quit.test.mjs` quits for real.
+- Zen 1.25b always reopens its windows at start, but keeps their unpinned
+  tabs only when `browser.startup.page` is 3, its default, or right after a
+  Zen update (`ZenSessionManager`), and
+  `browser.sessionstore.resume_session_once` doesn't change that. So zenius
+  changes no session pref, and its words promise the tabs only when that
+  setting keeps them (`restoresTabs()`).
+
 ## Install layout
 
 `scripts/install.sh` installs the runtime into one Zen profile, and
@@ -5194,6 +5235,11 @@ daily profile):
   socket.
 - `~/.zenius/selfcheck/default/<time>/`: one self-check run's
   `summary.json` and PNGs, made only when a run starts.
+- `~/.zenius/update/` (0700), only while an installer offers a release
+  (PROTOCOL, "The update prompt"): the installer's `pending.json`, which
+  names the release it waits to install; `prompted.json`, when the prompt
+  last showed or was put off; `quit.json`, the marker a click on Quit and
+  update leaves for the installer.
 - zenius follows no link below `~/.zenius`: a folder of its own that is a
   link stops the runtime from making it (no socket then, or no saved
   Spaces), and its records go to a fresh temporary file made exclusively,

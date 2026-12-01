@@ -389,7 +389,9 @@ without taking focus from the user.
   or active workspace. It never focuses or raises a window, never moves
   keyboard focus away from the user's focused element, never moves the OS
   cursor, and never opens panels or popups over the user's view (download
-  panel, notifications).
+  panel, notifications). The update prompt isn't agent activity: it is an
+  installer's, and it shows only the release named in a file an agent in
+  the sandbox can't write (PROTOCOL, "The update prompt").
 - **I2 Isolation.** The agent never operates user or unknown tabs unless it
   adopted or claimed them.
 - **I3 Control.** No browser-mutating agent call succeeds while its Space is
@@ -532,7 +534,7 @@ The docs name the parts of zenius by these areas.
 | The observe layer | `content/{nav,evaluate}.sys.mjs`; `observe/`; `methods/{navigation,observe,io}.sys.mjs` (goto, reload, waits, network idle, evaluate, fetch, screenshot, info, dialogs, downloads, events) | `tests/observe/`, `tests/observe-vectors/` |
 | The snapshot layer | `content/snapshot/`; `snapshot/`, the ref registry; `methods/snapshot.sys.mjs` | `tests/snapshot/` |
 | The SDK | `sdk/`: the `zenius` CLI, its MCP server (`zenius mcp`) and the sandboxed launcher; `skill/` | `sdk/test/`; `tests/security/`, the escape suite for I5 |
-| The UI | `ui/`; `methods/ui.sys.mjs` (cursor, takeover, panel, badges, notifications); `clipboard/`, the per-Space agent clipboard (the input layer builds the synthesized chords and `keyboard.paste` on it); the sidebar, the in-browser agent: `runtime/JS/agent-sidebar.uc.js` and `runtime/JS/agent-sidebar/` (its `vendor/` listed in `THIRD_PARTY.md`), and the '>' dispatch, `runtime/JS/agent-urlbar.uc.js` and `runtime/JS/agent-urlbar/` | `tests/ux/`, `tests/clipboard/` |
+| The UI | `ui/`; `methods/ui.sys.mjs` (cursor, takeover, panel, badges, notifications); `methods/update.sys.mjs` (the update prompt); `clipboard/`, the per-Space agent clipboard (the input layer builds the synthesized chords and `keyboard.paste` on it); the sidebar, the in-browser agent: `runtime/JS/agent-sidebar.uc.js` and `runtime/JS/agent-sidebar/` (its `vendor/` listed in `THIRD_PARTY.md`), and the '>' dispatch, `runtime/JS/agent-urlbar.uc.js` and `runtime/JS/agent-urlbar/` | `tests/ux/`, `tests/clipboard/`; the update prompt's real quit in `tests/core/` |
 | The eval harness | the fixture server, the golden snapshots, Ego's e2e suite as ported, the benchmarks and the live rounds; `docs/eval/` | `tests/fixtures/`, `tests/golden/`, `tests/e2e/`, `tests/bench/`, `tests/live/` |
 | Tooling | `scripts/`: dev profiles (`zen-dev.sh`), the installers, doctor, `test-all.sh` | `tests/unit/`, `tests/parse/`, `scripts/test-smoke.sh` |
 

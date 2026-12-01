@@ -25,7 +25,10 @@ Until an agent connects, nothing the user can see:
   back after the restart.
 - **No other new controls.** Besides the agent's sidebar and a '>' row in
   the address bar (see "The agent's sidebar", below), zenius adds no
-  buttons, panels, menus or toolbar changes.
+  buttons, panels, menus or toolbar changes. The one exception is an
+  installer that waits for Zen's quit to update zenius: it can say so in
+  Zen's app menu, as Zen shows its own update (`docs/PROTOCOL.md`, "The
+  update prompt").
 - **At most one preference.** With `--disable-ipv6`, the install has Zen
   make no IPv6 lookups (`network.dns.disableIPv6`), which can end stalls on
   an IPv4-only network. The cost: a site reachable only over IPv6

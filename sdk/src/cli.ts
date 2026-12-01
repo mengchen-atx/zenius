@@ -106,7 +106,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
 export type LaunchTimes = { launcherAt?: number; loadedAt?: number };
 
 /** The commands that reach an instance, and so take only a name the launcher would (instance.ts). */
-const INSTANCE_COMMANDS = new Set(["nodejs", "status", "doctor", "mcp", "sidebar", "selfcheck", "feedback"]);
+const INSTANCE_COMMANDS = new Set(["nodejs", "status", "doctor", "mcp", "sidebar", "selfcheck", "feedback", "update"]);
 
 export async function main(argv: string[], launch: LaunchTimes = {}): Promise<number> {
   const args = parseArgs(argv);
@@ -184,6 +184,13 @@ export async function main(argv: string[], launch: LaunchTimes = {}): Promise<nu
       // self-check is the user's, and the sandbox can't reach it anyway.
       const { selfcheckCommand } = await import("./selfcheck.ts");
       return selfcheckCommand(args.rest, args.instance);
+    }
+    case "update": {
+      // Loaded on demand. Left out of usage(), which agents read: it's the
+      // installer's waiter's, and the runtime offers only the release that
+      // waiter names.
+      const { updateCommand } = await import("./update.ts");
+      return updateCommand(args.rest, args.instance);
     }
     default: {
       const extra = EXTRA_COMMANDS.get(args.command!);
