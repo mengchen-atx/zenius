@@ -5072,8 +5072,10 @@ offer it in Zen (PROTOCOL, "The update prompt").
   document with them when the menu first opens. Until then a click on it
   goes nowhere, and its `ownerGlobal` stays undefined even after the move,
   so its command listener takes the window from `event.currentTarget`.
-- A new doorhanger would put away one that's up, so zenius's shows as the
-  badge while another app-menu doorhanger is up, such as Zen's own update.
+- A new doorhanger would put away one that's up, so while another app-menu
+  doorhanger is up, such as Zen's own update, zenius's offer shows as the
+  app menu's row, and as the badge once that one is put away: PanelUI
+  clears the badge while a doorhanger is open.
 - `methods/update.sys.mjs` serves `update.offer` and `update.withdraw`
   (access and I5 class `none`). `zenius update offer|withdraw` calls them,
   and agents' help and the Skill don't list it (`sdk/test/update.test.ts`).
@@ -5083,9 +5085,9 @@ offer it in Zen (PROTOCOL, "The update prompt").
   `canQuitApplication(undefined, "appmenu")` and
   `Services.startup.quit(eAttemptQuit)`, the app menu's Quit
   (`goQuitApplication` in `globalOverlay.js` wants the menu's event). Cmd-Q's
-  source, `"shortcut"`, would add the "Quit Zen?" question of
-  `browser.warnOnQuitShortcut`, which the click has answered. The UI tests
-  replace the quit (`updatePrompt.quitZen`) and the clock
+  source, `"shortcut"`, would add the confirmation that
+  `browser.warnOnQuitShortcut` asks for, which the click has answered. The
+  UI tests replace the quit (`updatePrompt.quitZen`) and the clock
   (`updatePrompt.now`); `tests/core/update-quit.test.mjs` quits for real.
 - Zen 1.25b always reopens its windows at start, but keeps their unpinned
   tabs only when `browser.startup.page` is 3, its default, or right after a

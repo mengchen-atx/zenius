@@ -1531,20 +1531,23 @@ The doorhanger comes back a day after it last showed.
   the sandbox can't write there, so it can't put up a prompt whose click
   would quit Zen with nothing to install. A click on Quit and update reads
   the file again: if it no longer names the release, as when the installer
-  stopped without reaching Zen, the offer goes and Zen stays open.
+  stopped without reaching Zen, the offer goes and Zen stays open. An
+  installer killed before it could remove the file leaves the click nothing
+  to tell: Zen then quits, and nothing installs the release or reopens Zen.
 - Quit and update writes `~/.zenius/update/quit.json`,
   `{"version":"<x.y.z>","at":<epoch seconds>}` with no spaces, then quits Zen
   as the app menu's Quit does: Zen's quit checks, which may cancel (a page's
   "Leave page?", a download), then the quit, in which Zen saves its session
   as at any quit. A cancelled quit takes the marker back and leaves the
   badge. The installer can take a quit with a fresh marker for its release
-  as the user's click, and open Zen again after the install.
+  as the user's click, and open Zen again after the install. It removes the
+  marker once it has read it.
 - The words promise the tabs, "Quit now, and Zen opens again with your tabs
   and windows.", only when Zen's own setting brings them back
   (`browser.startup.page` 3, Zen's default). Otherwise Zen keeps only pinned
   tabs at start, and the words are "Quit now, and Zen opens again."
 - `~/.zenius/update/prompted.json` keeps when the doorhanger last showed or
-  was put off, for the day.
+  was put off, for the day. It stays after a withdraw.
 
 ## Errors
 
