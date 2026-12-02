@@ -971,6 +971,7 @@ test("All tasks' search covers earlier chats while it has a query: a group of th
       const live = await openTab(arg.d);
       tabs.push(live);
       await ask(live, q + " shown by a tab");
+      res.liveUid = g.conversationFor(live).uid;
       await S.until(() => A.savedChats.has(x) && A.savedChats.has(y) && !A.liveChats.has(x) && !A.liveChats.has(y), 5000);
       A.savedChats.get(x).activeAt = Date.now() - 2 * 864e5 - 3600e3;
       A.savedChats.get(y).activeAt = Date.now() - 5 * 864e5 - 3600e3;
@@ -1123,11 +1124,12 @@ test("All tasks' search covers earlier chats while it has a query: a group of th
     }
   );
   const q = `FINDQ-${run}`;
-  assert.deepEqual(out.blank, { rows: 0, group: false }, "without a query All tasks lists tasks only");
-  assert.deepEqual(out.question.rows, [out.x, out.y], "by a question: both earlier chats, newest first, and not the one a tab shows");
+  assert.equal(out.blank.group, true, "without a query Recent chats are listed");
+  assert.ok(out.blank.rows >= 3, "Recent chats lists saved and live chats");
+  assert.deepEqual(out.question.rows, [out.liveUid, out.x, out.y], "by a question: live and earlier chats, newest first");
   assert.equal(out.question.label, "Earlier chats");
   assert.equal(out.question.heads.at(-1), "archived", "Archived stays last");
-  assert.equal(out.question.heads.at(-2), "chats", "the earlier chats come just before it");
+  assert.equal(out.question.heads.at(-2), "chats", "the chats group comes just before it");
   assert.ok(out.question.heads.length >= 3, `after the tasks' groups: ${out.question.heads}`);
   assert.deepEqual(
     out.row,
@@ -1145,7 +1147,7 @@ test("All tasks' search covers earlier chats while it has a query: a group of th
   assert.deepEqual(out.private, { task: true, rows: 0, group: false }, "a private window's search lists no earlier chat");
   assert.equal(out.active, true, "the arrow keys reach a chat's row");
   assert.deepEqual(out.opened, { page: true, uid: true, thread: out.xThread, value: true, mode: "chat", closed: true }, "Enter brings it back on a new tab on its newest question's page");
-  assert.deepEqual(out.after, [out.y], "a chat a tab shows is listed no more");
+  assert.deepEqual(out.after, [out.x, out.y], "both chats remain findable in the directory");
   assert.deepEqual(out.inPlace, { uid: true, selected: true, tabs: true, value: true, first: `${q} older` }, "a click on a matching empty tab brings it back there");
 });
 

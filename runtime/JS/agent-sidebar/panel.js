@@ -33,6 +33,7 @@ if (!glue) {
 const parser = Cc["@mozilla.org/parserutils;1"].getService(Ci.nsIParserUtils);
 const BLANK = Services.io.newURI("about:blank");
 const PREF_MAX_CHARS = "uc.agent-sidebar.max-page-chars";
+const PREF_PDF_VISION = "uc.agent-sidebar.pdf-vision";
 const PLACEHOLDERS = {
   chat: "Ask about this page…",
   task: "Describe the task…",
@@ -121,6 +122,7 @@ const els = {
   attachments: $("attachments"),
   attach: $("attach"),
   fileInput: $("file-input"),
+  pdfVision: $("pdf-vision"),
   extBar: $("ext-bar"),
   extBarText: $("ext-bar-text"),
   extStop: $("ext-stop"),
@@ -502,23 +504,69 @@ function fillQuestion(el, message) {
     parts.push(row);
   }
   parts.push(div("text", message.text));
-  if (message.attached) {
-    // One phrase, the page's title quoted as the cards quote names: 'Page
-    // “Flights to Tokyo” attached'. The title sits in its own isolate, as a
-    // step's quoted names do.
-    const what = message.attached.kind === "pdf" ? "PDF" : "Page";
-    const how = message.attached.update ? "updated" : "attached";
-    const cut = message.attached.truncated ? ", truncated" : "";
+  const pageUrl = String(message.page?.url ?? "").trim();
+  const clickableUrl = /^(https?|file):/i.test(pageUrl) ? pageUrl : "";
+  let prevPageUrl = "";
+  if (conv?.messages) {
+    const idx = conv.messages.indexOf(message);
+    for (let i = idx - 1; i >= 0; i--) {
+      if (conv.messages[i]?.role === "user" && conv.messages[i]?.page?.url) {
+        prevPageUrl = conv.messages[i].page.url;
+        break;
+      }
+    }
+  }
+  const pageSwitched = !!clickableUrl && clickableUrl !== prevPageUrl;
+  if (message.attached || pageSwitched) {
+    const what = message.attached?.kind === "pdf" || /\.pdf($|[?#])/i.test(clickableUrl) ? "PDF" : "Page";
+    const how = message.attached ? (message.attached.update ? "updated" : "attached") : "current";
+    const cut = message.attached?.truncated ? ", truncated" : "";
+    const visionNote = message.attached?.imagePages?.length
+      ? `, pages ${message.attached.imagePages.join(", ")} rendered`
+      : "";
     const title = message.page?.title?.trim() ?? "";
     const meta = div("meta");
     if (title) {
-      const name = span("meta-title", title);
-      name.dir = "auto";
-      meta.append(`${what} “`, name, `” ${how}${cut}`);
+      if (clickableUrl) {
+        const nameLink = document.createElement("a");
+        nameLink.className = "meta-title meta-link";
+        nameLink.href = clickableUrl;
+        nameLink.title = `${title}\n${clickableUrl}`;
+        nameLink.dir = "auto";
+        nameLink.textContent = title;
+        meta.append(`${what} “`, nameLink, `” ${how}${cut}${visionNote}`);
+      } else {
+        const name = span("meta-title", title);
+        name.dir = "auto";
+        meta.append(`${what} “`, name, `” ${how}${cut}${visionNote}`);
+      }
     } else {
-      meta.textContent = `${what} ${how}${cut}`;
+      meta.textContent = `${what} ${how}${cut}${visionNote}`;
     }
     parts.push(meta);
+    if (clickableUrl) {
+      let shortUrl = clickableUrl;
+      try {
+        const parsed = new URL(clickableUrl);
+        if (parsed.protocol === "file:") {
+          shortUrl = decodeURIComponent(parsed.pathname.split("/").pop() || parsed.pathname);
+        } else {
+          const cleanPath = parsed.pathname === "/" ? "" : parsed.pathname;
+          shortUrl = `${parsed.host}${cleanPath}`;
+          if (shortUrl.length > 54) {
+            shortUrl = `${shortUrl.slice(0, 51)}…`;
+          }
+        }
+      } catch {}
+      const urlRow = div("meta-url-row");
+      const urlLink = document.createElement("a");
+      urlLink.className = "meta-url meta-link";
+      urlLink.href = clickableUrl;
+      urlLink.title = clickableUrl;
+      urlLink.textContent = `↗ ${shortUrl}`;
+      urlRow.append(urlLink);
+      parts.push(urlRow);
+    }
   }
   parts.push(actionRow([["edit", "Edit"]]));
   el.replaceChildren(...parts);
@@ -1488,7 +1536,7 @@ const picking = { family: null, active: null, flyFor: null, flyActive: null, hov
  * Claude first, then GPT; other agents after, in
  * config.json's order. */
 function families() {
-  const rank = f => ["Claude", "GPT"].indexOf(f.name) >>> 0;
+  const rank = f => ["Claude", "GPT", "Gemini"].indexOf(f.name) >>> 0;
   const list = harnesses
     .filter(h => h.id === conv?.harness || availability(h.id).ok)
     .map(h => ({ harness: h.id, agent: h.name, name: AgentService.familyOf(h.id) }))
@@ -1953,8 +2001,10 @@ function renderBinding() {
   }
   els.toChat.setAttribute("aria-pressed", String(!work));
   els.toWork.setAttribute("aria-pressed", String(work));
-  els.dir.hidden = !work;
+  els.dir.hidden = false;
+  els.dir.title = work ? "All tasks" : "Chats and tasks";
   els.favicon.hidden = work;
+  renderPdfVision();
   if (work) {
     // The task's state is the directory's to show; hovering the title says it too.
     const { state, since, text } = conv.task;
@@ -2225,8 +2275,29 @@ function endRename({ keep = false, render = true } = {}) {
   }
 }
 
+function renderPdfVision() {
+  if (!els.pdfVision) {
+    return;
+  }
+  const on = Services.prefs.getBoolPref(PREF_PDF_VISION, false);
+  els.pdfVision.setAttribute("aria-pressed", String(on));
+}
+
+els.pdfVision?.addEventListener("click", () => {
+  const next = !Services.prefs.getBoolPref(PREF_PDF_VISION, false);
+  Services.prefs.setBoolPref(PREF_PDF_VISION, next);
+  renderPdfVision();
+  els.input.focus();
+});
+
 els.renameTask.addEventListener("click", startRename);
-els.title.addEventListener("dblclick", () => startRename());
+els.title.addEventListener("dblclick", () => {
+  if (conv?.kind === "work") {
+    startRename();
+  } else {
+    glue.toggleDirectory();
+  }
+});
 $("close").addEventListener("click", () => {
   closeMenu();
   glue.closePanel();
@@ -2486,11 +2557,12 @@ function addFiles(files) {
   }
   const target = conv;
   const maxChars = Services.prefs.getIntPref(PREF_MAX_CHARS, 120000);
+  const pdfVision = Services.prefs.getBoolPref(PREF_PDF_VISION, false);
   const added = [];
   for (const file of files) {
     const item = AgentService.newDraftFile({ name: file.name || "file", kind: kindOf(file) });
     reading.add(item);
-    readAttachment(file, { maxChars })
+    readAttachment(file, { maxChars, pdfVision })
       .then(
         read => AgentService.fileRead(item, read),
         e => {

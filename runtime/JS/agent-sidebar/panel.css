@@ -86,12 +86,8 @@ button.icon {
   align-items: center;
   gap: 8px;
   min-height: 42px;
-  padding: 7px 6px 7px 12px;
+  padding: 7px 6px;
   border-bottom: 1px solid var(--line);
-}
-
-:root[data-mode="work"] #header {
-  padding-inline-start: 6px;
 }
 
 #favicon {
@@ -512,6 +508,69 @@ body.busy .msg.user > .actions {
   margin-top: 4px;
   font-size: 11px;
   color: var(--muted);
+}
+
+.meta-url-row {
+  margin-top: 2px;
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+.meta-link {
+  color: var(--quote);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.meta-link:hover {
+  text-decoration: underline;
+}
+
+.meta-url {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  opacity: 0.9;
+}
+
+#pdf-vision {
+  font-size: 11.5px;
+  padding: 3px 7px;
+  border-radius: 8px;
+  background: var(--seg-bg);
+  color: var(--muted);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+#pdf-vision:hover {
+  color: var(--fg);
+}
+
+#pdf-vision[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  font-weight: 600;
+}
+
+@container question-box (max-width: 210px) {
+  #pdf-vision {
+    padding: 2px 5px;
+    font-size: 10.5px;
+  }
+}
+
+@container question-box (max-width: 170px) {
+  #pdf-vision {
+    display: none;
+  }
 }
 
 .msg.assistant .body > :first-child,

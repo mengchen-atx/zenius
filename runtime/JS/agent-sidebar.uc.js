@@ -296,23 +296,41 @@
      *
      * @param {string} uid
      */
-    function openEarlierChat(uid) {
+    function openEarlierChat(uid, targetUrl = "") {
       if (!keepChats) {
         return false;
+      }
+      for (const win of Services.wm.getEnumerator("navigator:browser")) {
+        for (const t of win.gBrowser?.tabs ?? []) {
+          if (savedChatOf(t) === uid || (win === window && conversations.get(t)?.uid === uid)) {
+            win.focus();
+            win.gBrowser.selectedTab = t;
+            if (targetUrl && /^(https?|file):/.test(targetUrl) && (t.linkedBrowser?.currentURI?.spec ?? "") !== targetUrl) {
+              win.openWebLinkIn(targetUrl, "tab");
+            }
+            if (win === window) {
+              setMode("chat");
+            } else {
+              win.ucAgentSidebar?.setMode?.("chat");
+            }
+            return true;
+          }
+        }
       }
       let tab = gBrowser.selectedTab;
       const place = AgentService.earlierChatPlace(uid, tab.linkedBrowser?.currentURI?.spec ?? "", heldChats());
       if (!place) {
         return false;
       }
+      const openUrl = targetUrl && /^(https?|file):/.test(targetUrl) ? targetUrl : place.url;
       const conv = conversations.get(tab);
       // A tab that keeps another chat by its value isn't empty either, though
       // it has no conversation yet (restored at the start and not shown
       // since): the pick doesn't take it over.
       const kept = savedChatOf(tab);
-      if (!place.here || conv?.messages.length || conv?.busy || (kept && kept !== conv?.uid)) {
+      if ((!place.here && !targetUrl) || conv?.messages.length || conv?.busy || (kept && kept !== conv?.uid) || (targetUrl && (tab.linkedBrowser?.currentURI?.spec ?? "") !== targetUrl)) {
         // A chat of questions on no web page comes back on an empty tab.
-        tab = gBrowser.addWebTab(place.url || "about:blank", { relatedToCurrent: true });
+        tab = gBrowser.addWebTab(openUrl || "about:blank", { relatedToCurrent: true });
       }
       try {
         SessionStore.setCustomTabValue(tab, CHAT_VALUE, uid);
@@ -796,14 +814,19 @@
         url,
         title: tab.label,
         kind,
+        get pdfVision() {
+          return Services.prefs.getBoolPref("uc.agent-sidebar.pdf-vision", false);
+        },
         // The child takes the PDF viewer's path only for the kind seen here.
         // {timedOut: true} when the page took too long.
         getText: () => {
           const ms = Services.prefs.getIntPref(PREF_READ_TIMEOUT, 0) || READ_TIMEOUT_MS[kind];
+          const pdfVision = Services.prefs.getBoolPref("uc.agent-sidebar.pdf-vision", false);
           return Promise.race([
             actor(browser.browsingContext).sendQuery("GetPageText", {
               maxChars: Services.prefs.getIntPref(PREF_MAX_CHARS, 120000),
               kind,
+              pdfVision,
             }),
             new Promise(resolve => setTimeout(() => resolve({ timedOut: true }), ms)),
           ]);
@@ -1153,6 +1176,8 @@
       openLink(url) {
         if (/^https?:/.test(url)) {
           openWebLinkIn(url, "tab");
+        } else if (/^file:/.test(url)) {
+          gBrowser.addWebTab(url, { relatedToCurrent: true });
         }
       },
       // What a selection or files sent with nothing typed ask: the pref, else
@@ -1176,6 +1201,8 @@
       },
       earlierChat,
       earlierChats,
+      allChats: query => (keepChats ? AgentService.allChats(query) : []),
+      currentChatUid: () => (mode === "chat" ? conversationFor(gBrowser.selectedTab)?.uid ?? null : null),
       openEarlierChat,
     };
     cleanups.push(() => delete window.ucAgentSidebar);

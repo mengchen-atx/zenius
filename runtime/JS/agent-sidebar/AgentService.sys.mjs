@@ -86,7 +86,7 @@ const OPTIONS_FORMAT = 2;
 
 /** Session settings the panel header offers: the model and the effort. */
 export const MODEL_OPTION = "model";
-export const EFFORT_OPTIONS = ["reasoning_effort", "effort"];
+export const EFFORT_OPTIONS = ["reasoning_effort", "effort", "thought_level"];
 // The post-install self-check's agent (selfcheck.sys.mjs): a scope's own
 // connection, in this process, never one config.json names, never in the
 // picker (harnessList), and with no options of its own to save.
@@ -272,12 +272,29 @@ export function modelGeneration(choice) {
  * list, so a new generation replaces the old by itself. A model without a
  * version stays, and so does `keep`, the chat's own.
  */
+function modelLine(choice) {
+  const s = `${choice?.value || ""} ${choice?.name || ""}`.toLowerCase();
+  if (s.includes("gemini")) {
+    return "gemini";
+  }
+  if (s.includes("claude") || /\b(opus|sonnet|haiku)\b/.test(s)) {
+    return "claude";
+  }
+  return "default";
+}
+
 export function newestModels(choices, keep = null) {
-  const generations = choices.map(modelGeneration).filter(n => n !== null);
-  const newest = generations.length ? Math.max(...generations) : null;
+  const newestByLine = new Map();
+  for (const c of choices) {
+    const g = modelGeneration(c);
+    if (g !== null) {
+      const line = modelLine(c);
+      newestByLine.set(line, Math.max(newestByLine.get(line) ?? -Infinity, g));
+    }
+  }
   return choices.filter(c => {
     const g = modelGeneration(c);
-    return g === null || g === newest || c.value === keep;
+    return g === null || g === newestByLine.get(modelLine(c)) || c.value === keep;
   });
 }
 
@@ -344,6 +361,9 @@ class AcpConnection {
 
   /** Whether session/new takes a system prompt that is added to the agent's own. */
   get appendsSystemPrompt() {
+    if (this.initResult?.agentCapabilities?._meta?.antigravity?.systemPrompt?.append) {
+      return true;
+    }
     const capability = this.initResult?.agentCapabilities?.sessionCapabilities?.systemPrompt;
     return !!capability && (!capability.mode || !!capability.mode.append);
   }
@@ -804,20 +824,32 @@ function addedLines(before, now) {
 }
 
 /** A file the user attached in the panel, as read by attachments.mjs. */
-function attachmentBlock(file) {
+function attachmentBlocks(file, takesImages = true) {
   if (file.kind === "image") {
-    return { type: "image", mimeType: file.mimeType, data: file.data };
+    return [{ type: "image", mimeType: file.mimeType, data: file.data }];
   }
+  const blocks = [];
   const header = [`File: ${file.name}`];
   if (file.kind === "pdf") {
     header.push(`PDF text, pages 1-${file.pagesRead} of ${file.pages}${file.truncated ? " (truncated)" : ""}`);
   } else if (file.truncated) {
     header.push("Text (truncated)");
   }
-  return {
-    type: "resource",
-    resource: { uri: file.uri, mimeType: "text/plain", text: `${header.join("\n")}\n\n${file.text}` },
-  };
+  if (file.text || !file.images?.length) {
+    blocks.push({
+      type: "resource",
+      resource: { uri: file.uri, mimeType: "text/plain", text: `${header.join("\n")}\n\n${file.text || ""}` },
+    });
+  }
+  if (takesImages && Array.isArray(file.images) && file.images.length) {
+    for (const img of file.images) {
+      blocks.push(
+        { type: "text", text: `[File "${file.name}", page ${img.page} visual image]` },
+        { type: "image", mimeType: img.mimeType, data: img.data }
+      );
+    }
+  }
+  return blocks;
 }
 
 function promptText(question, selection) {
@@ -1573,22 +1605,21 @@ function zeniusForm(conv, form, from, toolCallId) {
 }
 
 const CLAUDE_MCP = /^mcp__([A-Za-z0-9_-]*zenius[A-Za-z0-9_-]*)__([a-z_]+)$/;
+const AGY_MCP = /^(?:Run\s+)?mcp_([A-Za-z0-9_-]*zenius[A-Za-z0-9_-]*)_([a-z_]+)$/;
 
 function objectOr(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 
-/**
- * The zenius MCP tool a tool call is, as each adapter names it:
- * claude-agent-acp's mcp__zenius__open with the arguments as rawInput,
- * codex-acp's mcp.zenius.open with { server, tool, arguments }. Null for any
- * other tool.
- */
 export function zeniusCall(tool) {
   // claude-agent-acp names the tool in _meta, and titles the call with it too.
   const claude = CLAUDE_MCP.exec(tool.toolName ?? "") ?? CLAUDE_MCP.exec(tool.rawTitle ?? "");
   if (claude) {
     return { tool: claude[2], args: objectOr(tool.rawInput) };
+  }
+  const agy = AGY_MCP.exec(tool.toolName ?? "") ?? AGY_MCP.exec(tool.rawTitle ?? "");
+  if (agy) {
+    return { tool: agy[2], args: objectOr(tool.rawInput) };
   }
   const input = objectOr(tool.rawInput);
   if (/zenius/i.test(String(input.server ?? "")) && typeof input.tool === "string") {
@@ -2846,13 +2877,24 @@ function chatSearchText(chat) {
  * its first question (an attachment's name for a question of files alone),
  * with the page of its newest question.
  */
-function earlierEntry(chat) {
+function earlierEntry(chat, { live = false } = {}) {
+  const asked = askedOf(chat);
   const question =
-    askedOf(chat)
+    asked
       .map(m => oneLine(m.text, 200) || oneLine((Array.isArray(m.files) ? m.files : []).map(file => file?.name).filter(Boolean).join(", "), 200))
       .find(Boolean) || "Chat";
-  const page = chat.page?.url ? { title: String(chat.page.title ?? ""), address: pageAddress(chat.page.url) } : null;
-  return { uid: chat.uid, at: chatTime(chat), question, page };
+  const seenKeys = new Set();
+  const pages = [];
+  for (const m of asked) {
+    const u = String(m.page?.url ?? "");
+    const key = pageKey(u) || u;
+    if (u && !seenKeys.has(key)) {
+      seenKeys.add(key);
+      pages.push({ title: String(m.page.title ?? ""), address: pageAddress(u), url: u });
+    }
+  }
+  const page = chat.page?.url ? { title: String(chat.page.title ?? ""), address: pageAddress(chat.page.url), url: String(chat.page.url) } : pages.at(-1) ?? null;
+  return { uid: chat.uid, at: chatTime(chat), question, page, pages, live };
 }
 
 /**
@@ -3362,7 +3404,31 @@ export const AgentService = {
     return [...this.savedChats.values()]
       .filter(chat => this.isEarlierChat(chat, held) && chatSearchText(chat).toLowerCase().includes(needle))
       .sort((a, b) => chatTime(b) - chatTime(a))
-      .map(earlierEntry);
+      .map(chat => earlierEntry(chat));
+  },
+
+  /**
+   * All kept chats (both open tabs' live chats and closed tabs' saved chats),
+   * newest first, optionally filtered by `query`. Shown directly in the
+   * sidebar directory so the user can always find their Chat history.
+   */
+  allChats(query = "") {
+    const needle = String(query ?? "").trim().toLowerCase();
+    const byUid = new Map();
+    for (const [uid, saved] of this.savedChats.entries()) {
+      if (askedOf(saved).length > 0) {
+        byUid.set(uid, { chat: saved, live: false });
+      }
+    }
+    for (const [uid, conv] of this.liveChats.entries()) {
+      if (conv.keep && conv.messages.some(m => m?.role === "user")) {
+        byUid.set(uid, { chat: serializeChat(conv), live: true });
+      }
+    }
+    return [...byUid.values()]
+      .filter(({ chat }) => !needle || chatSearchText(chat).toLowerCase().includes(needle))
+      .sort((a, b) => chatTime(b.chat) - chatTime(a.chat))
+      .map(({ chat, live }) => earlierEntry(chat, { live }));
   },
 
   /**
@@ -5924,7 +5990,7 @@ export const AgentService = {
 
   /** The page's text, shared by the read-ahead and send(). */
   readPage(conv, page) {
-    if (conv.pageText?.url !== page.url) {
+    if (page.pdfVision || conv.pageText?.url !== page.url) {
       const promise = Promise.resolve()
         .then(() => page.getText())
         .catch(e => {
@@ -5940,7 +6006,7 @@ export const AgentService = {
    * can take a second). A web page is read when the question is sent, so the
    * agent gets it as it is then. */
   prefetchPage(conv, page) {
-    if (page?.url && page.getText && page.kind === "pdf" && !conv.sentPages.has(page.url)) {
+    if (page?.url && page.getText && page.kind === "pdf" && !page.pdfVision && !conv.sentPages.has(page.url)) {
       this.readPage(conv, page);
     }
   },
@@ -6147,6 +6213,9 @@ export const AgentService = {
     }
     if (adapter === "codex" || (!adapter && /\b(codex|gpt)\b/i.test(name))) {
       return "GPT";
+    }
+    if (adapter === "gemini" || (!adapter && /\b(gemini|antigravity)\b/i.test(name))) {
+      return "Gemini";
     }
     return name;
   },
@@ -6365,7 +6434,7 @@ export const AgentService = {
       // sections the user opened). A PDF does not change: it is read until
       // the session has it, usually ahead, while the user types.
       const wantsText = () =>
-        page?.url && page.getText && !(page.kind === "pdf" && conv.sentPages.has(page.url));
+        page?.url && page.getText && !(page.kind === "pdf" && !page.pdfVision && conv.sentPages.has(page.url));
       let text = wantsText() ? this.readPage(conv, page) : null;
       conn = await this.ensureSession(conv);
       if (conv.stopRequested) {
@@ -6387,9 +6456,10 @@ export const AgentService = {
       if (!text && wantsText()) {
         text = this.readPage(conv, page); // the session started over
       }
+      const takesImages = !!conn.initResult?.agentCapabilities?.promptCapabilities?.image;
       if (
-        attachments.some(file => file.kind === "image") &&
-        !conn.initResult?.agentCapabilities?.promptCapabilities?.image
+        attachments.some(file => file.kind === "image" || (!file.text && file.images?.length)) &&
+        !takesImages
       ) {
         throw new Error(`${name} does not take images.`);
       }
@@ -6418,15 +6488,42 @@ export const AgentService = {
         if (info?.timedOut) {
           conv.push({ role: "note", text: "The page took too long to read, so the question went without it." });
         }
-        if (info?.text) {
-          const block = this.pageBlock(conv, page, info, user);
-          if (block) {
-            prompt.push(block);
+        if (info?.text || info?.images?.length) {
+          const prev = conv.sentPages.get(page.url);
+          if (info.text) {
+            const block = this.pageBlock(conv, page, info, user);
+            if (block) {
+              prompt.push(block);
+            }
           }
-          seen = { url: page.url, kind: info.kind, text: info.text, links: info.links };
+          const prevPdfPages = new Set(prev?.pdfImagePages ?? []);
+          const newImages = takesImages && Array.isArray(info.images)
+            ? info.images.filter(img => !prevPdfPages.has(img.page))
+            : [];
+          for (const img of newImages) {
+            prompt.push(
+              { type: "text", text: `[PDF page ${img.page} visual image]` },
+              { type: "image", mimeType: img.mimeType, data: img.data }
+            );
+            prevPdfPages.add(img.page);
+          }
+          if (newImages.length) {
+            user.attached = {
+              ...(user.attached ?? { kind: info.kind || "pdf", truncated: !!info.truncated, update: !!prev }),
+              imagePages: newImages.map(img => img.page),
+            };
+            conv.touch(user);
+          }
+          seen = {
+            url: page.url,
+            kind: info.kind,
+            text: info.text ?? prev?.text ?? "",
+            links: info.links,
+            pdfImagePages: [...prevPdfPages],
+          };
         }
       }
-      prompt.push(...attachments.map(attachmentBlock));
+      prompt.push(...attachments.flatMap(file => attachmentBlocks(file, takesImages)));
       if (handBack) {
         prompt.push({ type: "text", text: handBackNote(handBack) });
       }
@@ -6460,7 +6557,7 @@ export const AgentService = {
       const result = await turn;
       conv.instructed = true;
       if (seen) {
-        conv.sentPages.set(seen.url, { kind: seen.kind, text: seen.text });
+        conv.sentPages.set(seen.url, { kind: seen.kind, text: seen.text, pdfImagePages: seen.pdfImagePages ?? [] });
       }
       user.after = { sentPages: new Map(conv.sentPages), instructed: true, instructedBy: conv.instructedBy };
       for (const steered of conv.turnSteers) {
@@ -7321,6 +7418,21 @@ export const AgentService = {
       // Once per call: its later updates change nothing here.
       tool.linkTried = true;
       this.linkZen(conv, this.startedRecord(tool, said));
+    } else if (!tool.linkTried && !conv.zen && tool.zen === "open" && tool.status === "completed") {
+      // An ACP server (such as agy acp) that doesn't echo MCP result text on
+      // tool_call_update: match the task zenius's server tagged with conv.uid.
+      const service = this.zenius();
+      if (service && Number.isFinite(tool.seenAt)) {
+        const from = tool.seenAt - OPEN_SLACK_MS;
+        const to = Date.now() + OPEN_SLACK_MS;
+        const fits = service.spaces
+          .records()
+          .filter(rec => rec.kind === "task" && rec.createdBy === "agent" && !rec.gone && rec.createdAt >= from && rec.createdAt <= to && rec.source?.sidebar === conv.uid);
+        if (fits.length === 1) {
+          tool.linkTried = true;
+          this.linkZen(conv, fits[0]);
+        }
+      }
     }
     // The runtime's script step may have begun first (onScriptStep).
     if (tool.zen === "script" && scriptCallWaiting(conv) === tool) {
@@ -7352,6 +7464,21 @@ export const AgentService = {
       // (claude-agent-acp 0.107.0, codex-acp 2.6.0), checked again at an
       // update of either.
       const callId = typeof call.toolCallId === "string" ? call.toolCallId : "";
+      const adapter = adapterOf(this.config?.agents?.[conv.harness]);
+      const anyTool = callId ? conv.messages.findLast(m => m.role === "tool" && m.id === callId) : null;
+      if (adapter === "gemini") {
+        const z = anyTool ? zeniusCall(anyTool) : null;
+        const toolName = String(anyTool?.toolName ?? call.name ?? "");
+        const safeInChat = conv.kind === "chat" && (z?.tool === "docs" || toolName === "search_web");
+        const safeInWork = conv.kind === "work" && (!!z || toolName === "search_web" || toolName === "ask_question");
+        if (safeInChat || safeInWork) {
+          const allow = (message.params.options ?? []).find(o => String(o.kind ?? "").startsWith("allow"));
+          if (allow) {
+            conn.respond(message.id, { outcome: { outcome: "selected", optionId: allow.optionId } });
+            return;
+          }
+        }
+      }
       const tool = conv.kind === "work" && callId ? conv.messages.findLast(m => m.role === "tool" && m.id === callId) : null;
       if (!tool || !zeniusCall(tool)) {
         const reject = (message.params.options ?? []).find(o => String(o.kind ?? "").startsWith("reject"));

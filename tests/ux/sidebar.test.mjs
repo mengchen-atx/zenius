@@ -733,7 +733,7 @@ test("Chat mode: the panel is about the tab in view, and its header shows only t
   `);
   assert.equal(out.mode, "chat");
   assert.equal(out.title, out.page);
-  assert.equal(out.dir, false, "the directory's button is Work's only");
+  assert.equal(out.dir, true, "the directory button is shown in Chat mode too");
 });
 
 // zenius's hover and drag (fewer reloads, part 1), and its emulate_focus

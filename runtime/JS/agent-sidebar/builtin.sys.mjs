@@ -40,17 +40,20 @@ const AGENTS = [
     variable: "CODEX_PATH",
     adapter: ["node_modules", "@agentclientprotocol", "codex-acp", "dist", "index.js"],
   },
+  {
+    id: "gemini",
+    name: "Gemini",
+    cli: "agy",
+    fallbackCli: "gemini",
+    directArgs: ["acp"],
+    fallbackArgs: ["--acp"],
+  },
 ];
 
-/**
- * Each vendor's install command, the first its own docs give, for the line
- * that says no agent can run. Both installers put the CLI in ~/.local/bin,
- * searchFolders' first folder (Codex's in $CODEX_INSTALL_DIR if that's
- * set), and neither needs npm. Codex's is `| sh`, as its docs have it.
- */
 export const INSTALL_COMMANDS = {
   claude: "curl -fsSL https://claude.ai/install.sh | bash",
   codex: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+  gemini: "npm install -g @google/gemini-cli",
 };
 
 /**
@@ -58,7 +61,7 @@ export const INSTALL_COMMANDS = {
  * sign in: the panel shows it as code where the line names it (panel.js,
  * fillNoAgent).
  */
-export const CLI_NAMES = AGENTS.map(spec => spec.cli);
+export const CLI_NAMES = AGENTS.filter(spec => !spec.directArgs).map(spec => spec.cli);
 
 /** Each built-in agent's name by its id: "Claude Code", "Codex". */
 export const AGENT_NAMES = Object.fromEntries(AGENTS.map(spec => [spec.id, spec.name]));
@@ -169,6 +172,23 @@ export async function builtinAgents() {
   const agents = {};
   const found = {};
   for (const spec of AGENTS) {
+    if (spec.directArgs) {
+      const primary = await findCommand(spec.cli, folders);
+      const fallback = !primary && spec.fallbackCli ? await findCommand(spec.fallbackCli, folders) : null;
+      const cli = primary || fallback;
+      const args = primary ? spec.directArgs : spec.fallbackArgs;
+      if (cli) {
+        found[spec.id] = { cli, adapter: cli };
+        const path = [folder, hasNode ? realFolder(node) : null, PathUtils.parent(cli), ...SYSTEM_PATH].filter(Boolean);
+        agents[spec.id] = {
+          name: spec.name,
+          command: cli,
+          args,
+          env: { PATH: [...new Set(path)].join(":") },
+        };
+      }
+      continue;
+    }
     const cli = await findCommand(spec.cli, folders);
     const adapter = PathUtils.join(folder, ...spec.adapter);
     const hasAdapter = await IOUtils.exists(adapter).catch(() => false);

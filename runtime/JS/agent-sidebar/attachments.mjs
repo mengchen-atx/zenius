@@ -72,7 +72,7 @@ function chars(n) {
  * pages?, pagesRead? } for a PDF or a text file. Throws an Error whose message
  * says why the file cannot be attached.
  */
-export async function readAttachment(file, { maxChars }) {
+export async function readAttachment(file, { maxChars, pdfVision = false }) {
   const name = file.name || "file";
   if (file.size > MAX_FILE_BYTES) {
     throw new Refused(`too big (${size(file.size)}; the limit is 50 MB)`);
@@ -89,7 +89,7 @@ export async function readAttachment(file, { maxChars }) {
     case "image":
       return { ...base, ...(await readImage(file)) };
     case "pdf":
-      return { ...base, ...(await readPdf(file, maxChars)) };
+      return { ...base, ...(await readPdf(file, maxChars, !!pdfVision)) };
     default:
       return { ...base, ...(await readText(file, maxChars)) };
   }
@@ -202,7 +202,42 @@ async function pageText(pdf, number) {
   }
 }
 
-async function readPdf(file, maxChars) {
+const MAX_PDF_VISION_PAGES = 6;
+
+async function renderPdfPage(pdf, number) {
+  const page = await pdf.getPage(number);
+  try {
+    const unscaled = page.getViewport({ scale: 1 });
+    const scale = Math.min(2, 1400 / Math.max(unscaled.width || 1, unscaled.height || 1));
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(viewport.width));
+    canvas.height = Math.max(1, Math.round(viewport.height));
+    const ctx = canvas.getContext("2d", { alpha: false });
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+    const comma = dataUrl.indexOf(",");
+    let thumb = undefined;
+    if (number === 1) {
+      const tScale = Math.min(1, THUMB_EDGE / Math.max(canvas.width, canvas.height));
+      const tCanvas = document.createElement("canvas");
+      tCanvas.width = Math.max(1, Math.round(canvas.width * tScale));
+      tCanvas.height = Math.max(1, Math.round(canvas.height * tScale));
+      tCanvas.getContext("2d").drawImage(canvas, 0, 0, tCanvas.width, tCanvas.height);
+      thumb = tCanvas.toDataURL("image/jpeg", 0.8);
+    }
+    return comma > 0 ? { page: number, mimeType: "image/jpeg", data: dataUrl.slice(comma + 1), thumb } : null;
+  } catch (e) {
+    console.error("[agent-sidebar] could not render attached PDF page", number, e);
+    return null;
+  } finally {
+    page.cleanup();
+  }
+}
+
+async function readPdf(file, maxChars, pdfVision = false) {
   let module;
   try {
     module = await loadPdfJs();
@@ -249,16 +284,33 @@ async function readPdf(file, maxChars) {
         length += part.length + 2;
       }
     }
-    if (!found) {
-      throw new Refused("no text in this PDF (a scan?); paste a screenshot of the page instead");
+    const images = [];
+    let thumb = undefined;
+    if (pdfVision && pages > 0) {
+      const count = Math.min(pages, MAX_PDF_VISION_PAGES);
+      for (let n = 1; n <= count; n++) {
+        const img = await renderPdfPage(pdf, n);
+        if (img) {
+          if (img.thumb) {
+            thumb = img.thumb;
+          }
+          images.push({ page: img.page, mimeType: img.mimeType, data: img.data });
+        }
+      }
     }
+    if (!found && !images.length) {
+      throw new Refused("no text in this PDF (a scan?); turn on PDF vision or paste a screenshot of the page instead");
+    }
+    const baseInfo = truncated ? `${plural(pages, "page")}, first ${pagesRead} read` : plural(pages, "page");
     return {
       kind: "pdf",
-      text: parts.join("\n\n"),
+      text: found ? parts.join("\n\n") : "",
       pages,
       pagesRead,
       truncated,
-      info: truncated ? `${plural(pages, "page")}, first ${pagesRead} read` : plural(pages, "page"),
+      images,
+      thumb,
+      info: images.length ? `${baseInfo}, ${plural(images.length, "image")}` : baseInfo,
     };
   } finally {
     await task.destroy().catch(() => {});

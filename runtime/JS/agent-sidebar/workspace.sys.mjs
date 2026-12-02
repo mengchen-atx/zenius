@@ -69,10 +69,12 @@ const PREF_CLI = "uc.agent-sidebar.zenius-cli";
 // so that about:config lists it, where the user can turn it off; their false
 // stays theirs, in prefs.js.
 const PREF_CODEX = "zenius.agentSidebar.allowCodex";
+const PREF_GEMINI = "zenius.agentSidebar.allowGemini";
 try {
   Services.prefs.getDefaultBranch("").setBoolPref(PREF_CODEX, true);
+  Services.prefs.getDefaultBranch("").setBoolPref(PREF_GEMINI, true);
 } catch (e) {
-  console.error("[agent-sidebar] couldn't set Codex's default", e);
+  console.error("[agent-sidebar] couldn't set agent defaults", e);
 }
 // Test-only (doctor lists it): the fixtures' mock agent.
 const PREF_OTHER = "zenius.agentSidebar.allowUnknownAgents";
@@ -305,6 +307,9 @@ export function adapterOf(agent) {
   if (/codex-acp/.test(line) || agent?.env?.CODEX_PATH) {
     return "codex";
   }
+  if (/(^|\/)(agy|gemini)(\s|$)/.test(line) && /\s(--experimental-acp|--acp|acp)(\s|$)/.test(line)) {
+    return "gemini";
+  }
   return null;
 }
 
@@ -332,6 +337,10 @@ export function availability(agent) {
       return Services.prefs.getBoolPref(PREF_CODEX, true)
         ? { ok: true, reason: "" }
         : { ok: false, reason: "turned off in about:config (zenius.agentSidebar.allowCodex = false)" };
+    case "gemini":
+      return Services.prefs.getBoolPref(PREF_GEMINI, true)
+        ? { ok: true, reason: "" }
+        : { ok: false, reason: "turned off in about:config (zenius.agentSidebar.allowGemini = false)" };
   }
   return Services.prefs.getBoolPref(PREF_OTHER, false)
     ? { ok: true, reason: "" }
@@ -521,6 +530,10 @@ export async function prepareWorkspace(agent, kind, base) {
     await onlyThese(settings, ["settings.json"]);
     const json = JSON.stringify(settingsFor(agent, kind, base), null, 2) + "\n";
     await freshFile(PathUtils.join(settings, "settings.json"), json);
+  } else if (adapter === "gemini") {
+    await onlyThese(dir, ["GEMINI.md", "AGENTS.md"]);
+    await freshFile(PathUtils.join(dir, "GEMINI.md"), text);
+    await freshFile(PathUtils.join(dir, "AGENTS.md"), text);
   } else {
     await onlyThese(dir, ["AGENTS.md"]);
     await freshFile(PathUtils.join(dir, "AGENTS.md"), text);
@@ -667,7 +680,8 @@ function withTask(env, { taskSpace = null, sidebarTask = null } = {}) {
 export async function sessionLimits(agent, kind, base, task = {}) {
   kind = kindOf(kind);
   const cwd = await prepareWorkspace(agent, kind, base);
-  if (adapterOf(agent) !== "claude") {
+  const adapter = adapterOf(agent);
+  if (adapter !== "claude" && adapter !== "gemini") {
     // Codex's zenius server is in its process's CODEX_CONFIG
     // (codexEnvironment), which each Work chat has to itself; other agents
     // get no server from zenius.
@@ -692,6 +706,9 @@ export async function sessionLimits(agent, kind, base, task = {}) {
         env: Object.entries(server.env).map(([name, value]) => ({ name, value })),
       },
     ];
+  }
+  if (adapter === "gemini") {
+    return { cwd, mcpServers, meta: null };
   }
   const own = agent.sessionMeta?.claudeCode?.options ?? {};
   const web = CLAUDE_WEB_TOOLS[kind];

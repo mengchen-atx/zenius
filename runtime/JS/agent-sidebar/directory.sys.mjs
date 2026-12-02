@@ -188,7 +188,7 @@ export class Directory {
         this.close();
         this.glue.watch(row.dataset.task, { tab: chip.tabRef });
       } else if (row?.dataset.chat) {
-        this.openChat(row.dataset.chat);
+        this.openChat(row.dataset.chat, chip?.pageUrl || "");
       } else if (row) {
         this.pick(row.dataset.task);
       }
@@ -488,10 +488,10 @@ export class Directory {
     this.glue.panel?.focus();
   }
 
-  /** An earlier chat's row: the chat comes back on a tab (the glue's openEarlierChat), and All tasks closes. */
-  openChat(uid) {
+  /** An earlier or live chat's row: the chat comes back on a tab (the glue's openEarlierChat), and All tasks closes. */
+  openChat(uid, targetUrl = "") {
     this.close();
-    if (this.glue.openEarlierChat?.(uid)) {
+    if (this.glue.openEarlierChat?.(uid, targetUrl)) {
       this.glue.panel?.focus();
     }
   }
@@ -530,12 +530,16 @@ export class Directory {
           .sort((a, b) => b.task.since - a.task.since),
       })),
     ].filter(group => group.tasks.length);
-    // Earlier chats, only while a search runs, as the window's glue finds
-    // them: none in a private window, whose glue keeps no chats, nor in the
-    // self-check window, which lists its scope alone.
-    const chats = query && !this.scope ? (this.glue.earlierChats?.(query) ?? []) : [];
+    const chats = !this.scope
+      ? (this.glue.allChats ? this.glue.allChats(query) : query ? (this.glue.earlierChats?.(query) ?? []) : [])
+      : [];
     if (chats.length) {
-      groups.push({ state: "chats", label: "Earlier chats", shown: true, tasks: [], chats });
+      const chatGroup = { state: "chats", label: query ? "Earlier chats" : "Recent chats", shown: true, tasks: [], chats };
+      if (this.glue.mode === "chat" && !query) {
+        groups.unshift(chatGroup);
+      } else {
+        groups.push(chatGroup);
+      }
     }
     const archived = AgentService.archivedTasks(this.scope).filter(matches);
     if (archived.length) {
@@ -683,19 +687,35 @@ export class Directory {
    * it.
    */
   chatRow(chat) {
+    const isCurrent = this.glue.mode === "chat" && !!this.glue.currentChatUid && this.glue.currentChatUid() === chat.uid;
     const row = this.el("div", "asb-dir-row");
     row.dataset.chat = chat.uid;
     row.dataset.state = "chat";
+    if (isCurrent) {
+      row.dataset.current = "true";
+    }
     row.setAttribute("role", "option");
-    row.setAttribute("aria-selected", "false");
+    row.setAttribute("aria-selected", String(isCurrent));
+    row.classList.toggle("current", isCurrent);
     row.classList.toggle("active", this.active === CHAT_KEY + chat.uid);
-    // Its address as the search reads it (AgentService's pageAddress): no
-    // query or fragment, which may hold a token.
     const page = chat.page?.title || chat.page?.address || "";
     row.title = [chat.question, chat.page?.title, chat.page?.address].filter(Boolean).join("\n");
     const top = this.el("div", "asb-dir-rt");
     top.append(this.el("span", "asb-dot"), this.el("b", "", chat.question), this.el("span", "asb-dir-age", age(chat.at)));
     row.append(top, this.el("div", "asb-dir-rd", page));
+    const pages = Array.isArray(chat.pages) && chat.pages.length ? chat.pages : [];
+    if (pages.length) {
+      const box = this.el("div", "asb-dir-tabs");
+      for (const p of pages) {
+        const item = this.el("span", "asb-dir-tab");
+        const label = p.title || p.address || p.url;
+        item.append(this.el("span", "", `↗ ${label}`));
+        item.title = [p.title, p.url || p.address, "Click to open page and chat"].filter(Boolean).join("\n");
+        item.pageUrl = p.url || "";
+        box.append(item);
+      }
+      row.append(box);
+    }
     return row;
   }
 
