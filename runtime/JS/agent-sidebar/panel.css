@@ -77,8 +77,8 @@ button.icon {
   color: var(--muted);
 }
 
-/* --- The header: only the chat's title. In Chat the tab's favicon comes
- * before it, in Work the button that opens the list of tasks; ⋯ after it. */
+/* --- The header: the directory button, then the chat's title (with the tab's
+ * favicon in Chat), and ⋯ after it. */
 
 #header {
   position: relative;
@@ -86,12 +86,8 @@ button.icon {
   align-items: center;
   gap: 8px;
   min-height: 42px;
-  padding: 7px 6px 7px 12px;
+  padding: 7px 6px;
   border-bottom: 1px solid var(--line);
-}
-
-:root[data-mode="work"] #header {
-  padding-inline-start: 6px;
 }
 
 #favicon {
@@ -512,6 +508,48 @@ body.busy .msg.user > .actions {
   margin-top: 4px;
   font-size: 11px;
   color: var(--muted);
+}
+
+.meta-url-row {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.msg.user button.meta-link {
+  border: none;
+  border-radius: 4px;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  max-width: 100%;
+  cursor: pointer;
+}
+
+.msg.user button.meta-link:hover {
+  background: none;
+  color: var(--fg);
+  text-decoration: underline;
+}
+
+.msg.user button.meta-link.meta-url {
+  display: inline-block;
+  color: var(--accent-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.msg.user button.meta-link.meta-url:hover {
+  color: var(--accent-text);
+}
+
+.msg.user button.meta-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .msg.assistant .body > :first-child,

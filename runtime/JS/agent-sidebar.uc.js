@@ -75,7 +75,7 @@
   function startSidebar() {
     const SCRIPT_URL = Components.stack.filename.split(" -> ").pop();
     const BASE = SCRIPT_URL.slice(0, SCRIPT_URL.lastIndexOf("/") + 1) + "agent-sidebar/";
-    const { AgentService, remoteSource, USER_SEND } = ChromeUtils.importESModule(BASE + "AgentService.sys.mjs");
+    const { AgentService, pageAddress, pageKey, remoteSource, USER_SEND } = ChromeUtils.importESModule(BASE + "AgentService.sys.mjs");
     AgentService.init(BASE);
     const { Directory } = ChromeUtils.importESModule(BASE + "directory.sys.mjs");
     const { registerSidebar, unregisterSidebar } = ChromeUtils.importESModule(BASE + "AgentSidebar.sys.mjs");
@@ -262,20 +262,47 @@
       return AgentService.earlierChatFor(tab.linkedBrowser?.currentURI?.spec ?? "", heldChats());
     }
 
+    /** Everykept chat for the directory (`Recent chats` and search); none in a window whose chats aren't kept. */
+    function allChats(query = "") {
+      return keepChats ? AgentService.allChats(query) : [];
+    }
+
     /** The earlier chats All tasks' search finds for `query`; none in a window whose chats aren't kept. */
     function earlierChats(query) {
       return keepChats ? AgentService.earlierChats(query, heldChats()) : [];
     }
 
+    /** Open normal browser windows, this one first when it isn't private; private windows stay out. */
+    function normalWindows() {
+      const others = [];
+      for (const win of Services.wm.getEnumerator("navigator:browser")) {
+        if (win !== window && !win.closed && !PrivateBrowsingUtils.isWindowPrivate(win)) {
+          others.push(win);
+        }
+      }
+      return keepChats ? [window, ...others] : others;
+    }
+
+    /** Open a verified URL in a new tab of this window (`file:` needs system principal; web URLs use addWebTab). */
+    function addVerifiedTab(url) {
+      if (/^file:/.test(url)) {
+        return gBrowser.addTab(url, {
+          relatedToCurrent: true,
+          triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
+        });
+      }
+      return gBrowser.addWebTab(url || "about:blank", { relatedToCurrent: true });
+    }
+
     /**
-     * The chats tabs keep by their value, in every window. A tab restored at
-     * the start and not shown since has no conversation yet, but its chat
-     * is its own: offered elsewhere, it would come back there and leave the
-     * tab a copy.
+     * The chats tabs keep by their value, in every normal window. A tab
+     * restored at the start and not shown since has no conversation yet, but
+     * its chat is its own: offered elsewhere, it would come back there and
+     * leave the tab a copy. Private windows stay out.
      */
     function heldChats() {
       const held = new Set();
-      for (const win of Services.wm.getEnumerator("navigator:browser")) {
+      for (const win of normalWindows()) {
         for (const tab of win.gBrowser?.tabs ?? []) {
           const id = savedChatOf(tab);
           if (id) {
@@ -287,21 +314,41 @@
     }
 
     /**
-     * An earlier chat comes back (the empty Chat view's Open, or its row in
-     * All tasks' search): in place when the selected tab is on a page it
-     * asked about and the tab's chat is empty, as a restored tab gets its
-     * chat back, else on a new tab on its newest question's page. The tab
-     * keeps its id. False when it's no earlier chat (gone, or a tab shows it
-     * now), and in a window whose chats aren't kept.
+     * A chat comes back (the empty Chat view's Open, or its row in the
+     * directory): if a tab in this window or another normal browser window
+     * already holds it, that tab is selected with no duplicate tab; else in
+     * place when the selected tab is on a page it asked about and the tab's
+     * chat is empty, else on a new tab on its newest question's page (or
+     * `msgIndex`'s page). False when gone, and in a private window.
      *
      * @param {string} uid
+     * @param {{msgIndex?: number|null}} [options]
      */
-    function openEarlierChat(uid) {
+    function openEarlierChat(uid, { msgIndex = null } = {}) {
       if (!keepChats) {
         return false;
       }
+      for (const win of normalWindows()) {
+        for (const existing of win.gBrowser?.tabs ?? []) {
+          if (win.ucAgentSidebar?.tabHasChat?.(existing, uid) || savedChatOf(existing) === uid) {
+            if (win !== window) {
+              win.focus();
+            }
+            win.ucAgentSidebar?.rebindTab?.(existing);
+            win.gBrowser.selectedTab = existing;
+            win.ucAgentSidebar?.setMode?.("chat");
+            if (win !== window && panelIsOpen() && !win.ucAgentSidebar?.isOpen?.()) {
+              win.SidebarController?.show(PANEL);
+            }
+            if (Number.isInteger(msgIndex)) {
+              win.ucAgentSidebar?.openChatPage?.(uid, msgIndex);
+            }
+            return win.ucAgentSidebar?.conversationFor?.(existing)?.uid === uid;
+          }
+        }
+      }
       let tab = gBrowser.selectedTab;
-      const place = AgentService.earlierChatPlace(uid, tab.linkedBrowser?.currentURI?.spec ?? "", heldChats());
+      const place = AgentService.earlierChatPlace(uid, tab.linkedBrowser?.currentURI?.spec ?? "", heldChats(), { msgIndex });
       if (!place) {
         return false;
       }
@@ -312,7 +359,7 @@
       const kept = savedChatOf(tab);
       if (!place.here || conv?.messages.length || conv?.busy || (kept && kept !== conv?.uid)) {
         // A chat of questions on no web page comes back on an empty tab.
-        tab = gBrowser.addWebTab(place.url || "about:blank", { relatedToCurrent: true });
+        tab = addVerifiedTab(place.url);
       }
       try {
         SessionStore.setCustomTabValue(tab, CHAT_VALUE, uid);
@@ -326,13 +373,50 @@
       return conversationFor(tab).uid === uid;
     }
 
+    /**
+     * Open a stored user message's page (`openChatPage`), verified in
+     * AgentService so an assistant answer or forged reference can never open
+     * a file: or unverified URL. Selects an already-open tab on that page
+     * before opening a new one, keeping private windows separate.
+     *
+     * @param {string} uid
+     * @param {number} msgIndex
+     */
+    function openChatPage(uid, msgIndex) {
+      const url = AgentService.storedChatPageUrl(uid, msgIndex, { active: shownConversation(), allowStored: keepChats });
+      if (!url) {
+        return false;
+      }
+      const targetKey = pageKey(url);
+      const searchWins = keepChats ? normalWindows() : [window];
+      for (const win of searchWins) {
+        for (const tab of win.gBrowser?.tabs ?? []) {
+          const spec = tab.linkedBrowser?.currentURI?.spec ?? "";
+          if (spec === url || (targetKey && pageKey(spec) === targetKey)) {
+            if (win !== window) {
+              win.focus();
+            }
+            win.gBrowser.selectedTab = tab;
+            return true;
+          }
+        }
+      }
+      const tab = addVerifiedTab(url);
+      gBrowser.selectedTab = tab;
+      return true;
+    }
+
     // Clearing history takes earlier chats with it: the way back's line and
-    // All tasks' rows go at once, not at their next render.
+    // the directory's rows and page chips go at once, not at their next render.
     if (keepChats) {
       cleanups.push(
         AgentService.subscribeChats(() => {
           panel?.pageChanged();
-          directory?.scheduleRender();
+          if (directory?.isOpen) {
+            directory.render();
+          } else {
+            directory?.scheduleRender();
+          }
         })
       );
     }
@@ -385,6 +469,7 @@
     function setMode(next) {
       mode = next === "work" ? "work" : "chat";
       panel?.show(shownConversation());
+      directory?.scheduleRender();
     }
 
     /**
@@ -637,9 +722,10 @@
       return AgentService.isHeld(conv) === "takeover";
     }
 
-    /** The selected tab, as the Chat header shows it. */
+    /** The selected tab, as the Chat header shows it (never a URL's query or fragment). */
     function pageInfo(tab = gBrowser.selectedTab) {
-      const uri = tab.linkedBrowser?.currentURI;
+      const browser = tab.linkedBrowser;
+      const uri = browser?.currentURI;
       const spec = uri?.spec ?? "";
       let host = "";
       try {
@@ -648,7 +734,10 @@
       if (!host) {
         host = /^about:/.test(spec) ? spec.split(/[?#]/)[0] : uri?.scheme === "file" ? "File" : "";
       }
-      return { title: tab.label || spec || "New Tab", host, image: tab.image || "", url: spec };
+      const addr = pageAddress(spec);
+      const hasTitle = !!browser?.contentTitle?.trim();
+      const title = hasTitle ? tab.label : (/^(https?|file):/.test(spec) ? (addr || "New Tab") : (tab.label || addr || "New Tab"));
+      return { title, host, image: tab.image || "", url: spec };
     }
 
     // --- The sidebar panel ----------------------------------------------------
@@ -792,9 +881,10 @@
         return null;
       }
       const kind = browser.documentContentType === "application/pdf" ? "pdf" : "html";
+      const title = browser.contentTitle?.trim() ? tab.label : "";
       return {
         url,
-        title: tab.label,
+        title,
         kind,
         // The child takes the PDF viewer's path only for the kind seen here.
         // {timedOut: true} when the page took too long.
@@ -1035,6 +1125,7 @@
         panel?.show(conversationFor(gBrowser.selectedTab));
       }
       panel?.pageChanged();
+      directory?.scheduleRender();
     }
 
     function onTabAttrModified(event) {
@@ -1155,6 +1246,7 @@
           openWebLinkIn(url, "tab");
         }
       },
+      openChatPage,
       // What a selection or files sent with nothing typed ask: the pref, else
       // a question in Zen's UI language, Chinese for a Chinese UI and English
       // for any other. An empty pref counts as unset.
@@ -1169,11 +1261,16 @@
       get panel() {
         return panel;
       },
+      isOpen: panelIsOpen,
       conversationFor,
-      /** Whether this window's chats are kept: not a private window's. All tasks lists earlier chats only where they are. */
+      rebindTab: rebind,
+      tabHasChat: (tab, uid) => conversations.get(tab)?.uid === uid,
+      currentChatUid: () => (mode === "chat" ? (conversations.get(gBrowser.selectedTab)?.uid ?? (savedChatOf(gBrowser.selectedTab) || null)) : null),
+      /** Whether this window's chats are kept: not a private window's. The directory lists chats only where they are. */
       get keepsChats() {
         return keepChats;
       },
+      allChats,
       earlierChat,
       earlierChats,
       openEarlierChat,

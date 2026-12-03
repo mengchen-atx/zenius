@@ -718,22 +718,35 @@ test("with the pref unset and no config.json of the user's own, the sidebar offe
   }
 });
 
-test("Chat mode: the panel is about the tab in view, and its header shows only the page's title", async () => {
+test("Chat mode: the panel is about the tab in view, its header shows the directory button and the page's title (tooltip without query or fragment), and double-clicking the title toggles the directory", async () => {
   await useMock();
+  const baseUrl = `${www()}/article.html`;
   const out = await chrome(`
-    const tab = await S.openTab(${JSON.stringify(`${www()}/article.html`)});
+    const tab = await S.openTab(${JSON.stringify(`${baseUrl}?token=SECRETQ#SECRETF`)});
     await S.openPanel();
     win.ucAgentSidebar.setMode("chat");
     const doc = S.panelDoc();
     await S.until(() => doc.documentElement.dataset.mode === "chat");
-    const title = doc.getElementById("title")?.textContent ?? null;
-    const res = { mode: doc.documentElement.dataset.mode, title, page: tab.linkedBrowser.contentTitle, dir: !!doc.getElementById("dir") && !doc.getElementById("dir").hidden };
+    const titleEl = doc.getElementById("title");
+    const dirEl = doc.getElementById("dir");
+    const title = titleEl?.textContent ?? null;
+    const tip = titleEl?.title ?? "";
+    const page = tab.linkedBrowser.contentTitle;
+    const dir = !!dirEl && !dirEl.hidden;
+    const dirTip = dirEl?.title ?? "";
+    titleEl.dispatchEvent(new doc.defaultView.MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+    await S.until(() => win.ucAgentSidebar.directoryOpen, 3000);
+    const openedByDbl = win.ucAgentSidebar.directoryOpen;
+    win.ucAgentSidebar.closeDirectory();
     win.gBrowser.removeTab(tab, { animate: false });
-    return res;
+    return { mode: doc.documentElement.dataset.mode, title, tip, page, dir, dirTip, openedByDbl };
   `);
   assert.equal(out.mode, "chat");
   assert.equal(out.title, out.page);
-  assert.equal(out.dir, false, "the directory's button is Work's only");
+  assert.equal(out.tip, `${out.page}\n${baseUrl}`, "tooltip shows pageAddress without query or fragment");
+  assert.equal(out.dir, true, "Chat mode shows the directory button");
+  assert.equal(out.dirTip, "Chats and tasks");
+  assert.equal(out.openedByDbl, true, "double-clicking #title in Chat mode opens the directory");
 });
 
 // zenius's hover and drag (fewer reloads, part 1), and its emulate_focus
@@ -7757,8 +7770,9 @@ test("a page that never finishes reading can't hold a question up: it goes witho
   }
 });
 
-test("an answer can't pass for the panel's own parts: no id or class from it, links show their host, links other than the web's are text, and a code block keeps its language", async () => {
+test("an answer can't pass for the panel's own parts: no id or class from it, links show their host, links other than the web's are text, openLink stays http(s)-only while openChatPage verifies stored user-message pages, and a code block keeps its language", async () => {
   await useMock();
+  const localFileUrl = `file://${join(FIX, "www/article.html")}`;
   const answer = [
     "Spoof answer.",
     "",
@@ -7766,7 +7780,7 @@ test("an answer can't pass for the panel's own parts: no id or class from it, li
     "",
     '<p id="send">Send</p> <span class="host">fake.example</span>',
     "",
-    `[bank.example](https://evil.example/login), [https://docs.example/page](https://docs.example/page), [write to us](mailto:someone@example.com) and [this page](${www()}/article.html)`,
+    `[bank.example](https://evil.example/login), [https://docs.example/page](https://docs.example/page), [write to us](mailto:someone@example.com), [secret file](file:///etc/passwd) and [this page](${www()}/article.html)`,
     "",
     "```py",
     "print(1)",
@@ -7774,10 +7788,13 @@ test("an answer can't pass for the panel's own parts: no id or class from it, li
   ].join("\n");
   const out = await chrome(`
     const tab = await S.openTab(${JSON.stringify(`${www()}/article.html`)});
+    const extraTabs = [];
     try {
       await S.openPanel();
-      win.ucAgentSidebar.setMode("chat");
-      const conv = win.ucAgentSidebar.conversationFor(tab);
+      const g = win.ucAgentSidebar;
+      g.setMode("chat");
+      const conv = g.conversationFor(tab);
+      conv.push({ role: "user", text: "What is in this local file?", page: { url: ${JSON.stringify(localFileUrl)}, title: "Local article" }, attached: { kind: "html", update: false, truncated: false } });
       conv.push({ role: "assistant", text: ${JSON.stringify(answer)}, state: "done" });
       const doc = S.panelDoc();
       const body = await S.until(() => [...doc.querySelectorAll(".msg.assistant .body")].find(b => b.textContent.includes("Spoof answer.")));
@@ -7787,6 +7804,25 @@ test("an answer can't pass for the panel's own parts: no id or class from it, li
       const opened = await S.until(() => win.gBrowser.tabs.find(t => !before.has(t)), 5000);
       const openedUrl = opened ? await S.until(() => opened.linkedBrowser.currentURI.spec !== "about:blank" && opened.linkedBrowser.currentURI.spec) : null;
       if (opened) win.gBrowser.removeTab(opened, { animate: false });
+
+      // openLink strictly refuses file: URLs, and openChatPage refuses assistant messages or forged uids.
+      const tabsBeforeBlocked = win.gBrowser.tabs.length;
+      g.openLink("file:///etc/passwd");
+      const blockedAssistant = g.openChatPage(conv.uid, 1);
+      const blockedForged = g.openChatPage("forged-uid", 0);
+      await S.sleep(200);
+      const tabsAfterBlocked = win.gBrowser.tabs.length;
+
+      // Clicking the stored user message's .meta-link opens its verified file: page via openChatPage.
+      const beforeUserLink = new Set(win.gBrowser.tabs);
+      const metaUrlBtn = doc.querySelector(".msg.user .meta-url");
+      const metaUrlText = metaUrlBtn?.textContent ?? null;
+      const metaUrlTip = metaUrlBtn?.title ?? null;
+      metaUrlBtn?.click();
+      const userOpened = await S.until(() => win.gBrowser.tabs.find(t => !beforeUserLink.has(t)), 5000);
+      if (userOpened) extraTabs.push(userOpened);
+      const userOpenedUrl = userOpened ? await S.until(() => userOpened.linkedBrowser.currentURI.spec !== "about:blank" && userOpened.linkedBrowser.currentURI.spec, 5000) : null;
+
       // The answer's own elements: not the panel's box and buttons around a
       // code block (addCodeActions).
       const own = [...body.querySelectorAll("*")].filter(e => !e.closest(".actions") && !(e.parentElement === body && e.matches("div.code")));
@@ -7796,11 +7832,17 @@ test("an answer can't pass for the panel's own parts: no id or class from it, li
         sends: doc.querySelectorAll("#send").length,
         links,
         mailto: body.textContent.includes("write to us"),
+        fileText: body.textContent.includes("secret file"),
+        blocked: { tabsChanged: tabsAfterBlocked - tabsBeforeBlocked, blockedAssistant, blockedForged },
+        userPage: { metaUrlText, metaUrlTip, userOpenedUrl },
         save: body.querySelector(".code button.save")?.title ?? null,
         openedUrl,
         panel: doc.URL,
       };
     } finally {
+      for (const t of extraTabs) {
+        if (t.isConnected) win.gBrowser.removeTab(t, { animate: false });
+      }
       win.gBrowser.removeTab(tab, { animate: false });
     }
   `);
@@ -7813,6 +7855,9 @@ test("an answer can't pass for the panel's own parts: no id or class from it, li
     { href: `${www()}/article.html`, title: `${www()}/article.html`, host: new URL(www()).host },
   ]);
   assert.equal(out.mailto, true, "a mailto: link is its text");
+  assert.equal(out.fileText, true, "a file: link in an answer stays plain text");
+  assert.deepEqual(out.blocked, { tabsChanged: 0, blockedAssistant: false, blockedForged: false }, "openLink refuses file: and openChatPage refuses assistant or forged references");
+  assert.deepEqual(out.userPage, { metaUrlText: "↗ article.html", metaUrlTip: "Local article\narticle.html", userOpenedUrl: localFileUrl }, "stored user-message page link shows file name alone and opens verified page");
   assert.equal(out.save, "Save as .py");
   assert.equal(out.openedUrl, `${www()}/article.html`, "the user's click opens the link in a new tab");
   assert.match(out.panel, /panel\.html$/);

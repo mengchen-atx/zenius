@@ -731,7 +731,7 @@ The panel (`panel.html`, its own document, so bare ids):
 | Hook | What |
 |---|---|
 | `html[data-mode="chat"\|"work"]` | The mode |
-| `#header`: `#dir`, `#favicon`, `#title`, `#more`, `#menu` | `#dir` (Work only; `aria-expanded` while the directory is open) or `#favicon` (Chat only), the title, the ⋯ menu. `#menu`: `#new-chat` (Chat) or `#new-task` (Work), "New"; `#rename-task`, "Rename"; `#archive-task`, "Archive", or "Unarchive" on an archived task; `#close`, "Close" with `.kbd[data-shortcut]`, the sidebar's key as the window bound it (`uc.agent-sidebar.shortcut`; ⌘⇧A on the Mac, Ctrl+Shift+A on Linux and Windows by default), as the empty chat's `kbd[data-shortcut]` says it. In Work, `#rename-task`, or a double-click on `#title`, puts an `input` (`aria-label` "Task name", the task's own title as its placeholder) in `#title` until Enter, Esc or a click outside |
+| `#header`: `#dir`, `#favicon`, `#title`, `#more`, `#menu` | `#dir` (in both modes: `"Chats and tasks"` in Chat, `"All tasks"` in Work; `aria-expanded` while the directory is open), `#favicon` (Chat only), the title, the ⋯ menu. `#menu`: `#new-chat` (Chat) or `#new-task` (Work), "New"; `#rename-task`, "Rename"; `#archive-task`, "Archive", or "Unarchive" on an archived task; `#close`, "Close" with `.kbd[data-shortcut]`, the sidebar's key as the window bound it (`uc.agent-sidebar.shortcut`; ⌘⇧A on the Mac, Ctrl+Shift+A on Linux and Windows by default), as the empty chat's `kbd[data-shortcut]` says it. In Chat, `#title`'s tooltip uses `pageAddress` (without query or fragment), and a double-click on `#title` toggles the directory. In Work, `#rename-task`, or a double-click on `#title`, puts an `input` (`aria-label` "Task name", the task's own title as its placeholder) in `#title` until Enter, Esc or a click outside |
 | `#handback`: `#handback-text`, `#handback-keep` | Over the box while the user holds the task by Take over: whether a send gives it back, and Keep control (`aria-pressed`); `#input` is described by the text |
 | `#box`: `#input`, `#bar` | The question box: the text, and its bottom row |
 | `#bar` > `#bar-start`, `#bar-end` | The row's two groups: `#attach` and `#switch`; then `#pickers`, `#stop` and `#send`. One row when both fit at their natural widths; otherwise `#bar-end` wraps whole to a second row, at the right, under `#bar-start`, and shrinks the pickers (an ellipsis) rather than run past `#box`. Nothing is hidden. In a box under 170 px the first group tightens, so it keeps one row with the count |
@@ -744,6 +744,7 @@ The panel (`panel.html`, its own document, so bare ids):
 | `#stop`, `#send` | One shows at a time |
 | `#earlier` > `#earlier-text`, `#earlier-open` | In the empty Chat view, first: an earlier chat about this page, "Earlier chat about this page, 2 days ago", and Open; `title` is the chat's first question. Hidden when there's none |
 | `.steps > .step[data-status] > .label` | Steps; `data-status` is `done`, `running`, `failed`, `waiting` (for the user) or `stopped` |
+| `.msg.user` > `.meta`, `.meta-url-row` (`button.meta-link`, `.meta-url`) | A Chat question's page phrase (`Page “<title>” attached`) and sanitized clickable address (`↗ <pageAddress>`, no query or fragment, a `file:` page's file name alone; tooltips use `pageAddress` too). Clicking either calls `openChatPage(uid, msgIndex)`, which verifies the stored user message in `AgentService` before selecting an open tab or opening a new one, while `openLink` stays `http(s)` web-only for links in answers |
 | `.msg.user.editing` > `.editor` > `textarea`, `#edit-loss.edit-loss`, `.buttons` > `.cancel`, `.send` | A message being edited (Editing a message): its box, the line saying what else the agent forgets (only when it does; the box's `aria-describedby`), Cancel and Send |
 | `#handoff[role=group]` > `#handoff-title`, `#handoff-words`, `#handoff-clears`, `#handoff-after`, `#handoff-secret` > `#handoff-secret-box`, `#handoff-show`, `#handoff-resume` | The agent's hand-off while the task is the user's, before the live card, in the ask card's look (`.msg.ask`): what the task waits for ("<task> needs a sign-in"), the agent's whole message, what Resume agent clears (hidden when nothing), on a task another agent drives what comes after Resume agent (`afterResume`; hidden on a Work chat's), the user's own secret mark ("This step shows a secret", `secretToggle`; hidden without the core's call), Show tab and Resume agent |
 | `#accounts-left[role=note]` > `.accounts-left-line` | Under a task that ended, after the hand-off card, the sites where it left the user's tabs on another account (`AgentService.accountsLeft`): `Your tabs on <site> may be on another account: the task ended before the agent switched back to "<account>".`, one line each (`accountsLeftLine`). They're the core's `accountsToRestore`, which the agent sets with `note_account` before it signs in as another of the user's accounts, and clears once it has switched back: the feed's entry carries them, and a chat's task keeps them. The site and the account are the agent's words (`keptAccounts`): a site counts only as a bare host, shown in ASCII, and an entry with anything more goes; an account only as a name, as a step quotes one: one line with nothing invisible, its quote marks as apostrophes, at most 254 code points. Each is isolated, the account quoted, and at most 10 sites show. Hidden while the task runs or waits for the user. On a Work chat's task and on one another agent drives alike |
@@ -775,7 +776,7 @@ The directory (in browser.xhtml, so prefixed):
 | `.asb-dir-group[data-group="pinned"\|"needs"\|"working"\|"done"]` | Group headings; Pinned's rows have `data-pinned="true"` |
 | `button.asb-dir-group.asb-dir-archived[data-group="archived"][aria-expanded]` > `.asb-dir-chevron`, `.asb-dir-label`, `.asb-dir-count` | Archived's heading, last: it opens and closes the group, collapsed by default, with its count; disabled while a search shows its matches. Its rows have `data-archived="true"` |
 | `.asb-dir-row[data-task="<uid>"][data-state]` | A task; `data-current="true"` on the one the panel shows, whose tabs are `.asb-dir-tab` |
-| `.asb-dir-group[data-group="chats"]`, `.asb-dir-row[data-chat="<uid>"][data-state="chat"]` | "Earlier chats", only while the search has a query, before Archived: an earlier chat's row, with no menu |
+| `.asb-dir-group[data-group="chats"]`, `.asb-dir-row[data-chat="<uid>"][data-state="chat"]` | In Chat mode without a query, "Recent chats" comes first (open tabs' and saved chats alike, newest first, `data-current="true"` on the active tab's chat); in Work mode without a query, tasks only; with a query in either mode, "Chats" sits after the tasks' groups and before Archived. Multi-page chats list their distinct pages as `.asb-dir-tab` chips (`pageAddress`, tooltips included) |
 | `.asb-dir-src` | In a remote task's row, under its name: the same `From <label> on <address>`, its address a chip (`.asb-dir-addr`), also the second line of the row's tooltip. The search matches the address and the label |
 | `.asb-dir-tab` | One of the current task's tabs; a click watches the task on it |
 | `#zenius-sidebar-directory-menu` > `#zenius-sidebar-directory-pin`, `-rename`, `menuseparator`, `-archive` | A row's menu: `label` Pin or Unpin, Rename, Archive or Unarchive, each with its `tooltiptext`; Pin `disabled="true"` once Pinned is full |
@@ -889,24 +890,30 @@ token and shows no row.
       tooltip. Open brings it back on the tab, as a restored tab's chat
       comes back, and the tab keeps its id. Only in Chat mode, on an empty
       chat, and the panel never opens for it.
-    - All tasks' search: while it has a query, a group "Earlier chats"
-      after the tasks' groups and before Archived, newest first, by the
-      chats' questions, answers, and their pages' titles and addresses. A
+    - The directory: in Chat mode (`#dir` or double-clicking `#title`),
+      "Recent chats" comes first when there is no query (both open tabs'
+      chats and saved earlier chats, newest first, `data-current="true"` on
+      the active tab's chat), while Work mode without a query lists tasks
+      only. While the search has a query in either mode, matching chats sit
+      in "Chats" after the tasks' groups and before Archived, matched by
+      their questions, answers, and their pages' titles and addresses. A
       page's address is its origin and path, with no query or fragment
       (which may hold a token), and a file: page's file name alone
-      (`pageAddress`): the search reads that, and the row and its tooltip
-      show it. A row shows the first question, its newest question's page
-      title (else its address), the age, and a gray dot where a task shows
-      its state. A click or Enter brings the chat back in place when the
-      selected tab is on a page it asked about and its chat is empty, else
-      on a new tab on its newest question's web page. A tab that keeps
-      another chat by its value isn't empty.
-    - Neither shows in a private window or in the self-check window, nor
-      offers a chat a tab shows or keeps: a tab restored at the start and
-      not shown since keeps its chat by its value.
-    - Clearing history takes both off the screen at once: AgentService
-      tells each window (`subscribeChats`), which renders the line and the
-      search again.
+      (`pageAddress`): the search reads that, and every row, `.asb-dir-tab`
+      page chip, `.meta-link` and tooltip shows it. Multi-page chats show
+      clickable `.asb-dir-tab` chips for each distinct page asked about. A
+      click or Enter selects the chat's existing tab when it's already open
+      in this window or another normal browser window (with no duplicate
+      tab), else brings a saved chat back in place on an empty matching
+      selected tab, else on a new tab on its newest question's (or clicked
+      chip's) page. A tab that keeps another chat by its value isn't empty.
+    - Neither shows in a private window or in the self-check window, and
+      private windows stay completely out of `heldChats`, `openEarlierChat`
+      and `openChatPage`.
+    - Clearing history takes the banner, the directory's chat rows and their
+      page chips off the screen at once: AgentService tells each window
+      (`subscribeChats`), which renders the panel and an open directory
+      immediately.
 - Prefs: `uc.agent-sidebar.config` (the config's path; tests point it at
   their own; `"none"` for no agents, as in every dev profile; `"builtin"`
   for the built-in agents alone, the tests'), `uc.agent-sidebar.harness`

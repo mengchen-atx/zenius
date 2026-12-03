@@ -296,7 +296,7 @@ for (const theme of ["light", "dark"]) {
       assert.deepEqual(r.header.otherText, [], "the header shows text besides the title (a subtitle?)");
       assert.equal(r.header.switchInHeader, false, "the switch is still in the header");
       assert.ok(r.header.favicon, "Chat shows no favicon");
-      assert.equal(r.header.dir, false, "Chat shows the drawer button, which is Work's");
+      assert.equal(r.header.dir, true, "Chat shows no drawer button");
       assertBar(r.bar, `${theme} Chat`);
       assert.equal(r.sw.chat, "true");
       assert.equal(r.sw.work, "false");

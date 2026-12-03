@@ -179,7 +179,8 @@ before(async () => {
       res.writeHead(404).end("not found");
       return;
     }
-    res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(page(`Chat page ${name}`, `PAGEBODY-${name}-${run} and more of the page.`));
+    const title = name.startsWith("notitle-") ? "" : `Chat page ${name}`;
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(page(title, `PAGEBODY-${name}-${run} and more of the page.`));
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   dir = mkdtempSync(join(tmpdir(), "zen-ux-chats-"));
@@ -357,6 +358,171 @@ test("a chat in a private window is never saved and its tab gets no value, and a
   assert.equal(out.value, "", "a private tab gets no value");
   assert.ok(!out.file.includes(`PRIVATE-${run}`) && !out.file.includes(`private-${run}`), "nothing of a private chat is saved");
   assert.equal(out.back, 0, "a stored chat never comes into a private window");
+});
+
+test("reopening a chat whose tab is already open in this window or another normal browser window selects that tab with no duplicate tab, clicking a user message's page link reuses an open tab or opens one, and private windows stay completely out of both", async () => {
+  const out = await chrome(
+    `
+    await S.openPanel();
+    g.setMode("chat");
+    const doc = V.pdoc();
+    const tabs = [];
+    let win2 = null;
+    let pwin = null;
+    const res = {};
+    try {
+      // 1. A chat in this window across two pages: clicking its first question's
+      // .meta-url opens page1 once, and a second click selects that tab with no duplicate.
+      const t1 = await openTab(arg.p1);
+      tabs.push(t1);
+      await ask(t1, "OPENWIN-P1-" + arg.run);
+      win.openTrustedLinkIn(arg.p2, "current");
+      await S.until(() => t1.linkedBrowser.currentURI.spec === arg.p2 && !t1.hasAttribute("busy"), 10000);
+      await ask(t1, "OPENWIN-P2-" + arg.run);
+      const uid1 = g.conversationFor(t1).uid;
+      await S.until(() => doc.querySelectorAll("#messages .msg.user .meta-url").length === 2, 5000);
+      const firstLink = doc.querySelectorAll("#messages .msg.user .meta-url")[0];
+      const countBeforeClick = win.gBrowser.tabs.length;
+      firstLink.click();
+      const p1Tab = await S.until(() => win.gBrowser.tabs.length === countBeforeClick + 1 && win.gBrowser.selectedTab !== t1 && win.gBrowser.selectedTab, 8000);
+      tabs.push(p1Tab);
+      await S.until(() => p1Tab.linkedBrowser.currentURI.spec === arg.p1 && !p1Tab.hasAttribute("busy"), 10000);
+      // Go back to t1 and click the first page link again: selects p1Tab with no duplicate!
+      win.gBrowser.selectedTab = t1;
+      await S.until(() => win.gBrowser.selectedTab === t1, 3000);
+      const countBeforeSecondClick = win.gBrowser.tabs.length;
+      doc.querySelectorAll("#messages .msg.user .meta-url")[0].click();
+      await S.until(() => win.gBrowser.selectedTab === p1Tab, 5000);
+      res.pageLink = {
+        openedFirst: p1Tab.linkedBrowser.currentURI.spec === arg.p1,
+        noDupOnSecond: win.gBrowser.tabs.length === countBeforeSecondClick,
+        selectedExisting: win.gBrowser.selectedTab === p1Tab,
+      };
+
+      // 2. Reopening uid1 from the directory while on p1Tab in Work mode selects t1 with no duplicate tab.
+      g.setMode("work");
+      await V.openDirectory();
+      const row1 = await S.until(() => {
+        const input = V.drawer().querySelector(".asb-dir-search input");
+        input.value = "OPENWIN-P1-" + arg.run;
+        input.dispatchEvent(new win.Event("input", { bubbles: true }));
+        return V.drawer().querySelector('.asb-dir-row[data-chat="' + uid1 + '"]');
+      }, 5000);
+      const beforeSameWin = win.gBrowser.tabs.length;
+      row1.click();
+      await S.until(() => win.gBrowser.selectedTab === t1 && g.mode === "chat", 5000);
+      res.sameWin = {
+        selected: win.gBrowser.selectedTab === t1,
+        noDup: win.gBrowser.tabs.length === beforeSameWin,
+        mode: g.mode,
+      };
+
+      // 3. A chat open in a second normal browser window: reopening it from win's
+      // directory selects its tab in win2 with no duplicate tab in either window.
+      win2 = win.OpenBrowserWindow();
+      await S.until(() => win2.ucAgentSidebar?.AgentService && win2.gBrowser, 30000);
+      await win2.delayedStartupPromise;
+      await win2.gZenWorkspaces?.promiseInitialized;
+      const tWin2 = await openTab(arg.w2, win2);
+      const otherWin2 = await openTab(arg.w2Other, win2);
+      win2.gBrowser.selectedTab = tWin2;
+      await win2.SidebarController.show("viewAgentSidebar");
+      await S.until(() => win2.ucAgentSidebar.panel, 10000);
+      win2.ucAgentSidebar.setMode("chat");
+      const conv2 = await ask(tWin2, "CROSSWIN-" + arg.run, win2);
+      const uid2 = conv2.uid;
+      win2.gBrowser.selectedTab = otherWin2;
+      win2.ucAgentSidebar.setMode("work");
+      win.focus();
+      g.setMode("chat");
+      await V.openDirectory();
+      const input = V.drawer().querySelector(".asb-dir-search input");
+      input.value = "";
+      input.dispatchEvent(new win.Event("input", { bubbles: true }));
+      const row2 = await S.until(() => V.drawer().querySelector('.asb-dir-row[data-chat="' + uid2 + '"]'), 5000);
+      const win1Count = win.gBrowser.tabs.length;
+      const win2Count = win2.gBrowser.tabs.length;
+      row2.click();
+      await S.until(() => win2.gBrowser.selectedTab === tWin2 && win2.ucAgentSidebar.mode === "chat", 5000);
+      res.crossWin = {
+        selectedInWin2: win2.gBrowser.selectedTab === tWin2,
+        modeInWin2: win2.ucAgentSidebar.mode,
+        noDupWin1: win.gBrowser.tabs.length === win1Count,
+        noDupWin2: win2.gBrowser.tabs.length === win2Count,
+      };
+      win2.close();
+      await S.until(() => win2.closed, 5000);
+      win2 = null;
+      win.focus();
+
+      // 4. A private window stays completely out of directory rows, heldChats, openEarlierChat and openChatPage.
+      pwin = win.OpenBrowserWindow({ private: true });
+      await S.until(() => pwin.ucAgentSidebar?.AgentService && pwin.gBrowser, 30000);
+      await pwin.delayedStartupPromise;
+      await pwin.gZenWorkspaces?.promiseInitialized;
+      const pt = await openTab(arg.p1, pwin);
+      const pOther = await openTab(arg.priv, pwin);
+      pwin.gBrowser.selectedTab = pOther;
+      await pwin.SidebarController.show("viewAgentSidebar");
+      await S.until(() => pwin.ucAgentSidebar.panel, 10000);
+      const pg = pwin.ucAgentSidebar;
+      pg.setMode("chat");
+      const pConv = await ask(pOther, "PRIVONLY-" + arg.run, pwin);
+      const PV = sidebarView(pwin, { frameMs: null });
+      await PV.openDirectory();
+      const pChatRows = PV.drawer().querySelectorAll(".asb-dir-row[data-chat]").length;
+      const pOpenNormalChat = pg.openEarlierChat(uid1);
+      const pOpenNormalPage = pg.openChatPage(uid1, 0);
+      pg.closeDirectory();
+      // And from the normal window, private chats never appear, and openChatPage never selects a private tab.
+      if (p1Tab.isConnected) win.gBrowser.removeTab(p1Tab, { animate: false });
+      const pSelectedBefore = pwin.gBrowser.selectedTab;
+      const nCountBefore = win.gBrowser.tabs.length;
+      g.openChatPage(uid1, 0);
+      const reopenedInNormal = await S.until(() => win.gBrowser.tabs.length === nCountBefore + 1 && win.gBrowser.selectedTab, 8000);
+      if (reopenedInNormal) tabs.push(reopenedInNormal);
+      res.private = {
+        pChatRows,
+        pOpenNormalChat,
+        pOpenNormalPage,
+        privListedInNormal: g.allChats("").some(c => c.uid === pConv.uid),
+        pTabUntouched: pwin.gBrowser.selectedTab === pSelectedBefore && pt !== pwin.gBrowser.selectedTab,
+        reopenedInNormalWin: !!reopenedInNormal && win.gBrowser.tabs.includes(reopenedInNormal),
+      };
+    } finally {
+      const input = V.drawer()?.querySelector(".asb-dir-search input");
+      if (input) {
+        input.value = "";
+        input.dispatchEvent(new win.Event("input", { bubbles: true }));
+      }
+      if (g.directoryOpen) {
+        g.closeDirectory();
+      }
+      if (pwin && !pwin.closed) pwin.close();
+      if (win2 && !win2.closed) win2.close();
+      for (const t of tabs) {
+        if (t?.isConnected) win.gBrowser.removeTab(t, { animate: false });
+      }
+    }
+    return res;
+  `,
+    {
+      p1: `${www()}/chat/openp1-${run}.html`,
+      p2: `${www()}/chat/openp2-${run}.html`,
+      w2: `${www()}/chat/openw2-${run}.html`,
+      w2Other: `${www()}/chat/openw2b-${run}.html`,
+      priv: `${www()}/chat/openpriv-${run}.html`,
+      run,
+    }
+  );
+  assert.deepEqual(out.pageLink, { openedFirst: true, noDupOnSecond: true, selectedExisting: true }, "stored user-message page link opens once and selects existing tab thereafter");
+  assert.deepEqual(out.sameWin, { selected: true, noDup: true, mode: "chat" }, "reopening an open chat in this window selects its tab with no duplicate");
+  assert.deepEqual(out.crossWin, { selectedInWin2: true, modeInWin2: "chat", noDupWin1: true, noDupWin2: true }, "reopening a chat open in another normal window selects its tab there with no duplicate");
+  assert.deepEqual(
+    out.private,
+    { pChatRows: 0, pOpenNormalChat: false, pOpenNormalPage: false, privListedInNormal: false, pTabUntouched: true, reopenedInNormalWin: true },
+    "private windows stay completely out of directory chats, openEarlierChat and openChatPage"
+  );
 });
 
 test("the file keeps what the panel shows and nothing else: an answer to an ask for a code stays masked, the page text the agent was sent isn't there, and an attached file is there by its name alone", async () => {
@@ -930,13 +1096,12 @@ test("the way back shows only where it may: not in Work mode, not on a tab whose
   assert.deepEqual(out.private, { there: true, line: false, offer: null, keeps: false, opened: false, thread: 0, value: "" }, "never in a private window");
 });
 
-test("All tasks' search covers earlier chats while it has a query: a group of their own, 'Earlier chats', after the tasks' groups and before Archived, newest first, matched by their questions, answers and pages' titles and addresses, never a chat a tab shows; a row shows the first question, its newest question's page title, the age and a gray dot; Enter or a click brings the chat back on a new tab on that page, or in place on a selected tab on the page whose chat is empty; a private window's search lists none", async () => {
+test("the directory in Chat and Work: Chat mode without a query shows 'Recent chats' first (open tabs' and saved chats alike, with page chips on multi-page chats), Work mode without a query shows tasks only, and a search in either mode shows 'Chats' before Archived; a private window lists none", async () => {
   const out = await chrome(
     `
     await S.openPanel();
     g.setMode("chat");
     const doc = V.pdoc();
-    // All tasks' search and its earlier chats' rows, in the window of view \`v\`.
     const field = (v = V) => v.drawer()?.querySelector(".asb-dir-search input") ?? null;
     const type = (query, v = V) => {
       field(v).value = query;
@@ -962,7 +1127,7 @@ test("All tasks' search covers earlier chats while it has a query: a group of th
       res.x = x;
       res.xThread = shown(g.conversationFor(t));
       win.gBrowser.removeTab(t, { animate: false });
-      // An older one, and a chat a tab shows.
+      // An older one, and a chat a tab shows now.
       const t2 = await openTab(arg.c);
       await ask(t2, q + " older");
       const y = g.conversationFor(t2).uid;
@@ -970,7 +1135,9 @@ test("All tasks' search covers earlier chats while it has a query: a group of th
       win.gBrowser.removeTab(t2, { animate: false });
       const live = await openTab(arg.d);
       tabs.push(live);
-      await ask(live, q + " shown by a tab");
+      const liveConv = await ask(live, q + " shown by a tab");
+      const z = liveConv.uid;
+      res.z = z;
       await S.until(() => A.savedChats.has(x) && A.savedChats.has(y) && !A.liveChats.has(x) && !A.liveChats.has(y), 5000);
       A.savedChats.get(x).activeAt = Date.now() - 2 * 864e5 - 3600e3;
       A.savedChats.get(y).activeAt = Date.now() - 5 * 864e5 - 3600e3;
@@ -982,13 +1149,44 @@ test("All tasks' search covers earlier chats while it has a query: a group of th
         await S.until(() => !conv.busy, 10000);
       }
       A.archiveTask(tasks[1]);
+
+      // In Work mode without a query: tasks only, no chat rows.
+      g.setMode("work");
       await V.openDirectory();
       type("");
-      res.blank = { rows: chatRows().length, group: heads().includes("chats") };
-      // By a question: both, newest first, and not the one a tab shows.
+      res.workBlank = {
+        title: V.drawer().querySelector(".asb-dir-title")?.textContent ?? null,
+        placeholder: field().placeholder,
+        rows: chatRows().length,
+        group: heads().includes("chats"),
+      };
+      g.closeDirectory();
+
+      // In Chat mode without a query: Recent chats first, with live marked current and x showing its 2 page chips.
+      win.gBrowser.selectedTab = live;
+      g.setMode("chat");
+      await V.openDirectory();
+      type("");
+      await S.until(() => chatRows().includes(z) && chatRows().includes(x) && chatRows().includes(y), 5000);
+      res.chatBlank = {
+        title: V.drawer().querySelector(".asb-dir-title")?.textContent ?? null,
+        placeholder: field().placeholder,
+        firstGroup: heads()[0] ?? null,
+        label: V.drawer().querySelector('.asb-dir-group[data-group="chats"]')?.textContent ?? null,
+        order: chatRows().filter(uid => uid === z || uid === x || uid === y),
+        currentUid: V.drawer().querySelector('.asb-dir-row[data-chat][data-current="true"]')?.dataset.chat ?? null,
+        xChips: [...(chatRow(x)?.querySelectorAll(".asb-dir-tab") ?? [])].map(c => ({ text: c.textContent, tip: c.title })),
+        yChips: chatRow(y)?.querySelectorAll(".asb-dir-tab").length ?? null,
+      };
+
+      // With a query: matching chats (both open and earlier, newest first) sit in 'Chats' after tasks and before Archived.
       type(q);
-      await S.until(() => chatRows().length >= 2, 5000).catch(() => {});
-      res.question = { rows: chatRows(), heads: heads(), label: V.drawer().querySelector('.asb-dir-group[data-group="chats"]')?.textContent ?? null };
+      await S.until(() => chatRows().length >= 3, 5000).catch(() => {});
+      res.question = {
+        rows: chatRows().filter(uid => uid === z || uid === x || uid === y),
+        heads: heads(),
+        label: V.drawer().querySelector('.asb-dir-group[data-group="chats"]')?.textContent ?? null,
+      };
       const row = chatRow(x);
       res.row = row && {
         name: row.querySelector(".asb-dir-rt > b")?.textContent ?? null,
@@ -1004,7 +1202,7 @@ test("All tasks' search covers earlier chats while it has a query: a group of th
       const found = async query => {
         type(query);
         await S.sleep(300);
-        return chatRows().filter(uid => uid === x || uid === y);
+        return chatRows().filter(uid => uid === z || uid === x || uid === y);
       };
       res.answer = await found("example.com/from-answer");
       res.title = await found("Chat page findb-" + arg.run);
@@ -1037,19 +1235,22 @@ test("All tasks' search covers earlier chats while it has a query: a group of th
       res.tokenSearch = { query: await listed("SECRETQ-" + arg.run, tok), fragment: await listed("SECRETF-" + arg.run, tok) };
       res.file = await shownAs("FILEQ-" + arg.run, file);
       res.fileSearch = { name: await listed("report-" + arg.run, file), folder: await listed("zs-way-back-" + arg.run, file) };
-      // A private window's search lists the task, and no earlier chat.
+      // A private window's directory lists the task, and no chat (neither blank in Chat mode nor with a query).
       const pwin = win.OpenBrowserWindow({ private: true });
       try {
         await S.until(() => pwin.ucAgentSidebar?.AgentService && pwin.gBrowser, 30000);
-        // Its sidebar can show once the window's delayed startup has run.
         await pwin.delayedStartupPromise;
         await pwin.SidebarController.show("viewAgentSidebar");
         await S.until(() => pwin.ucAgentSidebar.panel, 10000);
+        pwin.ucAgentSidebar.setMode("chat");
         const PV = sidebarView(pwin, { frameMs: null });
         await PV.openDirectory();
+        type("", PV);
+        const blankRows = chatRows(PV).length;
         type(q, PV);
         await S.until(() => PV.row(tasks[0]), 5000).catch(() => {});
         res.private = {
+          blankRows,
           task: !!PV.row(tasks[0]),
           rows: chatRows(PV).length,
           group: heads(PV).includes("chats"),
@@ -1057,12 +1258,12 @@ test("All tasks' search covers earlier chats while it has a query: a group of th
       } finally {
         pwin.close();
       }
-      // Enter on a chat's row, reached with the arrow keys: a new tab on its newest question's page, with the chat.
+      // Enter on x's row, reached with the arrow keys: a new tab on its newest question's page, with the chat.
       win.focus();
       await V.openDirectory();
       type(q);
       const count = win.gBrowser.tabs.length;
-      for (let i = 0; i < 6 && V.drawer().querySelector(".asb-dir-row.active")?.dataset.chat !== x; i++) {
+      for (let i = 0; i < 8 && V.drawer().querySelector(".asb-dir-row.active")?.dataset.chat !== x; i++) {
         key("ArrowDown");
       }
       res.active = V.drawer().querySelector(".asb-dir-row.active")?.dataset.chat === x;
@@ -1079,12 +1280,16 @@ test("All tasks' search covers earlier chats while it has a query: a group of th
         mode: g.mode,
         closed: !g.directoryOpen,
       };
-      // Shown by a tab now, it's listed no more.
+      // Clicking x's first page chip (.asb-dir-tab) opens arg.a while keeping x bound on opened.
       await V.openDirectory();
-      type(q);
-      await S.sleep(300);
-      res.after = chatRows().filter(uid => uid === x || uid === y);
-      g.closeDirectory();
+      type("");
+      const chip0 = chatRow(x)?.querySelectorAll(".asb-dir-tab")[0];
+      const beforeChip = win.gBrowser.tabs.length;
+      chip0?.click();
+      const chipTab = await S.until(() => win.gBrowser.tabs.length === beforeChip + 1 && win.gBrowser.selectedTab, 8000);
+      if (chipTab) tabs.push(chipTab);
+      await S.until(() => chipTab?.linkedBrowser.currentURI.spec === arg.a, 8000);
+      res.chipOpened = chipTab?.linkedBrowser.currentURI.spec === arg.a;
       // A click with the selected tab on the older chat's page, its chat empty: it comes back there.
       const here = await openTab(arg.c + "?again");
       tabs.push(here);
@@ -1102,8 +1307,10 @@ test("All tasks' search covers earlier chats while it has a query: a group of th
         first: shown(g.conversationFor(here))[0]?.[1] ?? null,
       };
     } finally {
-      if (g.directoryOpen) {
+      if (field()) {
         type("");
+      }
+      if (g.directoryOpen) {
         g.closeDirectory();
       }
       for (const t of tabs) {
@@ -1123,11 +1330,28 @@ test("All tasks' search covers earlier chats while it has a query: a group of th
     }
   );
   const q = `FINDQ-${run}`;
-  assert.deepEqual(out.blank, { rows: 0, group: false }, "without a query All tasks lists tasks only");
-  assert.deepEqual(out.question.rows, [out.x, out.y], "by a question: both earlier chats, newest first, and not the one a tab shows");
-  assert.equal(out.question.label, "Earlier chats");
+  assert.deepEqual(out.workBlank, { title: "Work", placeholder: "Search tasks", rows: 0, group: false }, "Work mode without a query lists tasks only");
+  assert.deepEqual(
+    out.chatBlank,
+    {
+      title: "Chat",
+      placeholder: "Search chats and tasks",
+      firstGroup: "chats",
+      label: "Recent chats",
+      order: [out.z, out.x, out.y],
+      currentUid: out.z,
+      xChips: [
+        { text: `↗ Chat page finda-${run}`, tip: `Chat page finda-${run}\n${www()}/chat/finda-${run}.html` },
+        { text: `↗ Chat page findb-${run}`, tip: `Chat page findb-${run}\n${www()}/chat/findb-${run}.html` },
+      ],
+      yChips: 0,
+    },
+    "Chat mode without a query lists Recent chats first, marks the current tab's chat, and shows page chips on multi-page chats"
+  );
+  assert.deepEqual(out.question.rows, [out.z, out.x, out.y], "by a question: matching chats newest first");
+  assert.equal(out.question.label, "Chats");
   assert.equal(out.question.heads.at(-1), "archived", "Archived stays last");
-  assert.equal(out.question.heads.at(-2), "chats", "the earlier chats come just before it");
+  assert.equal(out.question.heads.at(-2), "chats", "Chats come just before Archived when searching");
   assert.ok(out.question.heads.length >= 3, `after the tasks' groups: ${out.question.heads}`);
   assert.deepEqual(
     out.row,
@@ -1142,14 +1366,72 @@ test("All tasks' search covers earlier chats while it has a query: a group of th
   assert.deepEqual(out.title, [out.x], "by a page's title");
   assert.deepEqual(out.address, [out.y], "by a page's address");
   assert.deepEqual(out.nothing, []);
-  assert.deepEqual(out.private, { task: true, rows: 0, group: false }, "a private window's search lists no earlier chat");
+  assert.deepEqual(out.private, { blankRows: 0, task: true, rows: 0, group: false }, "a private window lists no chat");
   assert.equal(out.active, true, "the arrow keys reach a chat's row");
   assert.deepEqual(out.opened, { page: true, uid: true, thread: out.xThread, value: true, mode: "chat", closed: true }, "Enter brings it back on a new tab on its newest question's page");
-  assert.deepEqual(out.after, [out.y], "a chat a tab shows is listed no more");
+  assert.equal(out.chipOpened, true, "clicking a multi-page chat's chip opens that page");
   assert.deepEqual(out.inPlace, { uid: true, selected: true, tabs: true, value: true, first: `${q} older` }, "a click on a matching empty tab brings it back there");
 });
 
-test("clearing history takes the way back's line and All tasks' earlier chats off the screen at once: Forget About This Site, a time range and everything each hide the line, tooltip and all, and drop the search's row, with nothing else to render them", async () => {
+test("page addresses never expose query or fragment anywhere in the panel or directory (header tooltip, user-message links, directory rows, multi-page chips, and every tooltip, including titleless pages)", async () => {
+  const out = await chrome(
+    `
+    await S.openPanel();
+    g.setMode("chat");
+    const doc = V.pdoc();
+    const tabs = [];
+    try {
+      const t = await openTab(arg.titled + "?token=SECRETQ#SECRETF");
+      tabs.push(t);
+      await ask(t, "SECQ-1-" + arg.run);
+      win.openTrustedLinkIn(arg.notitle + "?token=SECRETQ#SECRETF", "current");
+      await S.until(() => t.linkedBrowser.currentURI.spec.includes("notitle-") && !t.hasAttribute("busy"), 10000);
+      await ask(t, "SECQ-2-" + arg.run);
+      const uid = g.conversationFor(t).uid;
+      await V.openDirectory();
+      const row = await S.until(() => V.drawer().querySelector('.asb-dir-row[data-chat="' + uid + '"]'), 5000);
+      const panelHtml = doc.documentElement.outerHTML;
+      const drawerHtml = V.drawer().outerHTML;
+      const allTips = [
+        ...[...doc.querySelectorAll("[title]")].map(el => el.title),
+        ...[...V.drawer().querySelectorAll("[title]")].map(el => el.title),
+      ];
+      return {
+        headerTitle: doc.getElementById("title")?.textContent ?? "",
+        headerTip: doc.getElementById("title")?.title ?? "",
+        metaUrls: [...doc.querySelectorAll("#messages .msg.user .meta-url")].map(b => ({ text: b.textContent, tip: b.title })),
+        chips: [...row.querySelectorAll(".asb-dir-tab")].map(c => ({ text: c.textContent, tip: c.title })),
+        leakedInHtml: /SECRETQ|SECRETF/.test(panelHtml) || /SECRETQ|SECRETF/.test(drawerHtml),
+        leakedInTips: allTips.some(tip => /SECRETQ|SECRETF/.test(tip)),
+      };
+    } finally {
+      if (g.directoryOpen) g.closeDirectory();
+      for (const t of tabs) {
+        if (t.isConnected) win.gBrowser.removeTab(t, { animate: false });
+      }
+    }
+  `,
+    {
+      titled: `${www()}/chat/sectitled-${run}.html`,
+      notitle: `${www()}/chat/notitle-${run}.html`,
+      run,
+    }
+  );
+  assert.equal(out.leakedInHtml, false, "neither SECRETQ nor SECRETF appears anywhere in panel or drawer HTML/attributes");
+  assert.equal(out.leakedInTips, false, "neither SECRETQ nor SECRETF appears in any tooltip");
+  assert.equal(out.headerTitle, `${www()}/chat/notitle-${run}.html`);
+  assert.equal(out.headerTip, `${www()}/chat/notitle-${run}.html`);
+  assert.deepEqual(out.metaUrls, [
+    { text: `↗ ${www()}/chat/sectitled-${run}.html`, tip: `Chat page sectitled-${run}\n${www()}/chat/sectitled-${run}.html` },
+    { text: `↗ ${www()}/chat/notitle-${run}.html`, tip: `${www()}/chat/notitle-${run}.html` },
+  ]);
+  assert.deepEqual(out.chips, [
+    { text: `↗ Chat page sectitled-${run}`, tip: `Chat page sectitled-${run}\n${www()}/chat/sectitled-${run}.html` },
+    { text: `↗ ${www()}/chat/notitle-${run}.html`, tip: `${www()}/chat/notitle-${run}.html` },
+  ]);
+});
+
+test("clearing history takes the way back's line and the directory's chat rows and page chips off the screen at once: Forget About This Site, a time range and everything each hide the line, tooltip and all, and drop both Recent chats' and search's rows and chips, with nothing else to render them", async () => {
   const out = await chrome(
     `
     await S.openPanel();
@@ -1174,17 +1456,47 @@ test("clearing history takes the way back's line and All tasks' earlier chats of
       for (const [name, purge] of Object.entries(purges)) {
         const uid = "purged-" + name + "-" + arg.run;
         const mark = "PURGED-" + name.toUpperCase() + "-" + arg.run;
+        const page1 = { url: arg.otherPage, title: "Purged first page" };
         const page = { url: arg.page, title: "Purged page" };
-        A.savedChats.set(uid, { uid, harness: "mock", createdAt: Date.now(), activeAt: Date.now() - 1000, page, session: null, instructed: false, instructedBy: null, lineage: [], messages: [{ role: "user", text: mark, selection: "", files: [], page }, { role: "assistant", text: "An answer.", state: "done" }] });
+        A.savedChats.set(uid, {
+          uid,
+          harness: "mock",
+          createdAt: Date.now(),
+          activeAt: Date.now() - 1000,
+          page,
+          session: null,
+          instructed: false,
+          instructedBy: null,
+          lineage: [],
+          messages: [
+            { role: "user", text: mark, selection: "", files: [], page: page1 },
+            { role: "assistant", text: "First answer.", state: "done" },
+            { role: "user", text: mark + " second", selection: "", files: [], page },
+            { role: "assistant", text: "Second answer.", state: "done" },
+          ],
+        });
         g.panel.pageChanged();
         await S.until(() => visible($("earlier")) && $("earlier").title === mark, 5000);
         await V.openDirectory();
-        type(mark);
-        await S.until(() => chatRow(uid), 5000);
-        const before = { line: visible($("earlier")), tip: $("earlier").title, row: !!chatRow(uid) };
+        // Leave query blank on 'site' to test unsearched Recent chats, and searched on 'range' / 'everything'.
+        type(name === "site" ? "" : mark);
+        await S.until(() => chatRow(uid) && chatRow(uid).querySelectorAll(".asb-dir-tab").length === 2, 5000);
+        const before = {
+          line: visible($("earlier")),
+          tip: $("earlier").title,
+          row: !!chatRow(uid),
+          chips: chatRow(uid)?.querySelectorAll(".asb-dir-tab").length ?? 0,
+        };
         await purge();
         await S.until(() => !visible($("earlier")) && !chatRow(uid), 3000);
-        res[name] = { before, saved: A.savedChats.has(uid), line: visible($("earlier")), tip: $("earlier").title, row: !!chatRow(uid) };
+        res[name] = {
+          before,
+          saved: A.savedChats.has(uid),
+          line: visible($("earlier")),
+          tip: $("earlier").title,
+          row: !!chatRow(uid),
+          chips: chatRow(uid)?.querySelectorAll(".asb-dir-tab").length ?? 0,
+        };
         type("");
         g.closeDirectory();
       }
@@ -1196,10 +1508,14 @@ test("clearing history takes the way back's line and All tasks' earlier chats of
       win.gBrowser.removeTab(tab, { animate: false });
     }
   `,
-    { page: `${www()}/chat/purged-${run}.html`, run }
+    { page: `${www()}/chat/purged-${run}.html`, otherPage: `${www()}/chat/purged-other-${run}.html`, run }
   );
   for (const name of ["site", "range", "everything"]) {
     const mark = `PURGED-${name.toUpperCase()}-${run}`;
-    assert.deepEqual(out[name], { before: { line: true, tip: mark, row: true }, saved: false, line: false, tip: "", row: false }, `${name}: the line, its tooltip and the row go with the chat`);
+    assert.deepEqual(
+      out[name],
+      { before: { line: true, tip: mark, row: true, chips: 2 }, saved: false, line: false, tip: "", row: false, chips: 0 },
+      `${name}: the line, its tooltip, the row and its page chips go at once`
+    );
   }
 });

@@ -2842,9 +2842,10 @@ function chatSearchText(chat) {
 }
 
 /**
- * An earlier chat as the panel's way back and All tasks show it: named by
+ * An earlier chat as the panel's way back and the directory show it: named by
  * its first question (an attachment's name for a question of files alone),
- * with the page of its newest question.
+ * with the page of its newest question, and every distinct page its questions
+ * asked about (without query or fragment, never a raw URL).
  */
 function earlierEntry(chat) {
   const question =
@@ -2852,7 +2853,21 @@ function earlierEntry(chat) {
       .map(m => oneLine(m.text, 200) || oneLine((Array.isArray(m.files) ? m.files : []).map(file => file?.name).filter(Boolean).join(", "), 200))
       .find(Boolean) || "Chat";
   const page = chat.page?.url ? { title: String(chat.page.title ?? ""), address: pageAddress(chat.page.url) } : null;
-  return { uid: chat.uid, at: chatTime(chat), question, page };
+  const pages = [];
+  const seen = new Set();
+  for (const [msgIndex, m] of (Array.isArray(chat?.messages) ? chat.messages : []).entries()) {
+    if (m?.role !== "user" || !m.page?.url) {
+      continue;
+    }
+    const address = pageAddress(m.page.url);
+    const key = pageKey(m.page.url) || address;
+    if (!address || !key || seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    pages.push({ title: String(m.page.title ?? ""), address, msgIndex });
+  }
+  return { uid: chat.uid, at: chatTime(chat), question, page, pages };
 }
 
 /**
@@ -3347,6 +3362,54 @@ export const AgentService = {
   },
 
   /**
+   * Every kept chat for the directory (`Recent chats` in Chat mode, and
+   * `Chats` while a search runs), newest first: both open tabs' live chats
+   * and saved earlier chats, matched by their questions, answers, and pages'
+   * titles and sanitized addresses.
+   *
+   * @param {string} [query]
+   */
+  allChats(query = "") {
+    const needle = String(query ?? "").trim().toLowerCase();
+    const byUid = new Map();
+    for (const [uid, chat] of this.savedChats) {
+      if (!this.liveChats.has(uid) && askedOf(chat).length > 0) {
+        byUid.set(uid, chat);
+      }
+    }
+    for (const [uid, conv] of this.liveChats) {
+      if (conv.messages.some(m => m?.role === "user")) {
+        byUid.set(uid, serializeChat(conv));
+      }
+    }
+    return [...byUid.values()]
+      .filter(chat => !needle || chatSearchText(chat).toLowerCase().includes(needle))
+      .sort((a, b) => chatTime(b) - chatTime(a))
+      .map(earlierEntry);
+  },
+
+  /**
+   * The verified page URL of user message `msgIndex` in chat `uid` (the
+   * glue's openChatPage), or null: only a stored user message's http(s): or
+   * file: page URL, never an assistant message's or a forged reference.
+   *
+   * @param {string} uid
+   * @param {number} msgIndex
+   * @param {{active?: object|null, allowStored?: boolean}} [options]
+   * @returns {string|null}
+   */
+  storedChatPageUrl(uid, msgIndex, { active = null, allowStored = false } = {}) {
+    const idx = typeof msgIndex === "number" ? msgIndex : -1;
+    if (typeof uid !== "string" || !uid || !Number.isInteger(idx) || idx < 0) {
+      return null;
+    }
+    const chat = active?.uid === uid ? active : (allowStored ? (this.liveChats.get(uid) ?? this.savedChats.get(uid)) : null);
+    const m = chat?.messages?.[idx];
+    const url = m?.role === "user" && typeof m.page?.url === "string" ? m.page.url : "";
+    return /^(https?|file):/.test(url) ? url : null;
+  },
+
+  /**
    * The earlier chats All tasks' search finds for `query`, newest first: by
    * the words of their questions and answers, and their questions' pages'
    * titles and addresses. None without a query.
@@ -3368,22 +3431,28 @@ export const AgentService = {
   /**
    * Where the earlier chat `uid` comes back (the glue's openEarlierChat):
    * `here`, whether `url` is a page one of its questions was asked on, and
-   * `url`, the web page of its newest question for a new tab ("" when it
-   * has none). Null for a chat that is no earlier chat: gone, or a tab shows
-   * it.
+   * `url`, the page of its newest question (or `msgIndex`'s) for a new tab
+   * ("" when it has none). Null for a chat that is no earlier chat: gone, or
+   * a tab shows it.
    *
    * @param {string} uid
    * @param {string} url  the selected tab's
    * @param {Set<string>} [held]  the chats tabs keep
+   * @param {{msgIndex?: number|null}} [options]
    * @returns {{here: boolean, url: string}|null}
    */
-  earlierChatPlace(uid, url, held = new Set()) {
+  earlierChatPlace(uid, url, held = new Set(), { msgIndex = null } = {}) {
     const chat = typeof uid === "string" ? this.savedChats.get(uid) : null;
     if (!chat || !this.isEarlierChat(chat, held)) {
       return null;
     }
     const key = pageKey(url);
-    const pages = askedOf(chat).map(m => m.page?.url).filter(page => pageKey(page));
+    if (Number.isInteger(msgIndex)) {
+      const target = this.storedChatPageUrl(uid, msgIndex, { allowStored: true }) || "";
+      const targetKey = pageKey(target);
+      return { here: !!target && ((!!key && targetKey === key) || url === target), url: target };
+    }
+    const pages = askedOf(chat).map(m => m.page?.url).filter(page => pageKey(page) || /^file:/.test(page ?? ""));
     return { here: !!key && pages.some(page => pageKey(page) === key), url: String(pages.at(-1) ?? "") };
   },
 
@@ -4828,11 +4897,13 @@ export const AgentService = {
     try {
       return service.pages.tabsOf(rec).map(tab => {
         const browser = tab.linkedBrowser;
+        const url = browser?.currentURI?.spec ?? "";
+        const title = browser?.contentTitle?.trim() ? tab.label : (/^(https?|file):/.test(url) ? "" : tab.label);
         return {
           tab,
           label: service.pages.forTab(tab)?.label ?? null,
-          title: tab.label,
-          url: browser?.currentURI?.spec ?? "",
+          title,
+          url,
           image: tab.image || tab.getAttribute("image") || "",
         };
       });

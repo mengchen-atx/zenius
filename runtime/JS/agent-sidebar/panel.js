@@ -15,7 +15,7 @@ import { copyText, extensionFor, fileName, saveText } from "./saving.mjs";
 import { mountFeedback } from "./feedback.mjs";
 import { isolated, setLabelled } from "./labels.mjs";
 
-const { AgentService, USER_SEND, editLossText, isCredentialAsk, MODEL_OPTION, EFFORT_OPTIONS, optionValues, concreteModel, modelGeneration, newestModels, STATE_LABELS, age, ago, remoteSource, remoteEnd, accountsLeftLine, taskName, SCRIPT_LINES_FIRST } = ChromeUtils.importESModule(
+const { AgentService, USER_SEND, editLossText, isCredentialAsk, MODEL_OPTION, EFFORT_OPTIONS, optionValues, concreteModel, modelGeneration, newestModels, STATE_LABELS, age, ago, pageAddress, remoteSource, remoteEnd, accountsLeftLine, taskName, SCRIPT_LINES_FIRST } = ChromeUtils.importESModule(
   new URL("AgentService.sys.mjs", import.meta.url).href
 );
 const { ENDED_TEXT, replyLine, sourceParts } = ChromeUtils.importESModule(new URL("external.sys.mjs", import.meta.url).href);
@@ -502,6 +502,10 @@ function fillQuestion(el, message) {
     parts.push(row);
   }
   parts.push(div("text", message.text));
+  const msgIndex = conv ? conv.messages.indexOf(message) : -1;
+  const addr = pageAddress(message.page?.url ?? "");
+  const pageTitle = message.page?.title?.trim() ?? "";
+  const pageTip = [pageTitle, addr].filter(Boolean).join("\n");
   if (message.attached) {
     // One phrase, the page's title quoted as the cards quote names: 'Page
     // “Flights to Tokyo” attached'. The title sits in its own isolate, as a
@@ -509,16 +513,42 @@ function fillQuestion(el, message) {
     const what = message.attached.kind === "pdf" ? "PDF" : "Page";
     const how = message.attached.update ? "updated" : "attached";
     const cut = message.attached.truncated ? ", truncated" : "";
-    const title = message.page?.title?.trim() ?? "";
     const meta = div("meta");
-    if (title) {
-      const name = span("meta-title", title);
+    const target = addr && msgIndex >= 0 ? document.createElement("button") : meta;
+    if (target !== meta) {
+      target.type = "button";
+      target.className = "meta-link";
+      target.dataset.msgIndex = String(msgIndex);
+      if (pageTip) {
+        target.title = pageTip;
+      }
+      meta.append(target);
+    }
+    if (pageTitle) {
+      const name = span("meta-title", pageTitle);
       name.dir = "auto";
-      meta.append(`${what} “`, name, `” ${how}${cut}`);
+      target.append(`${what} “`, name, `” ${how}${cut}`);
     } else {
-      meta.textContent = `${what} ${how}${cut}`;
+      target.textContent = `${what} ${how}${cut}`;
     }
     parts.push(meta);
+  }
+  const prevAddr =
+    msgIndex > 0
+      ? pageAddress(conv.messages.slice(0, msgIndex).findLast(m => m.role === "user" && m.page?.url)?.page?.url ?? "")
+      : "";
+  if (addr && msgIndex >= 0 && (message.attached || (prevAddr && prevAddr !== addr))) {
+    const row = div("meta-url-row");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "meta-link meta-url";
+    btn.dataset.msgIndex = String(msgIndex);
+    btn.textContent = `↗ ${addr}`;
+    if (pageTip) {
+      btn.title = pageTip;
+    }
+    row.append(btn);
+    parts.push(row);
   }
   parts.push(actionRow([["edit", "Edit"]]));
   el.replaceChildren(...parts);
@@ -1953,7 +1983,10 @@ function renderBinding() {
   }
   els.toChat.setAttribute("aria-pressed", String(!work));
   els.toWork.setAttribute("aria-pressed", String(work));
-  els.dir.hidden = !work;
+  els.dir.hidden = false;
+  const dirLabel = work ? "All tasks" : "Chats and tasks";
+  els.dir.title = dirLabel;
+  els.dir.setAttribute("aria-label", dirLabel);
   els.favicon.hidden = work;
   if (work) {
     // The task's state is the directory's to show; hovering the title says it too.
@@ -1968,8 +2001,9 @@ function renderBinding() {
   } else {
     endRename({ keep: true, render: false });
     const info = glue.pageInfo();
+    const addr = pageAddress(info.url);
     els.title.textContent = info.title;
-    els.title.title = info.url ? `${info.title}\n${info.url}` : info.title;
+    els.title.title = addr && addr !== info.title ? `${info.title}\n${addr}` : info.title;
     setFavicon(info.image);
   }
   // A remote task that ended says why under its last answer (the observe layer's
@@ -2226,7 +2260,13 @@ function endRename({ keep = false, render = true } = {}) {
 }
 
 els.renameTask.addEventListener("click", startRename);
-els.title.addEventListener("dblclick", () => startRename());
+els.title.addEventListener("dblclick", () => {
+  if (conv?.kind === "work") {
+    startRename();
+  } else {
+    glue.toggleDirectory();
+  }
+});
 $("close").addEventListener("click", () => {
   closeMenu();
   glue.closePanel();
@@ -2956,6 +2996,7 @@ function startEditing(el) {
   editor.append(buttons);
   el.querySelector(":scope > .text").replaceWith(editor);
   el.querySelector(":scope > .meta")?.remove();
+  el.querySelector(":scope > .meta-url-row")?.remove();
   el.querySelector(":scope > .actions")?.remove();
   el.classList.add("editing");
   const grow = () => {
@@ -3095,6 +3136,14 @@ els.messages.addEventListener("click", event => {
     }
     return;
   }
+  const metaLink = event.target.closest(".meta-link");
+  if (metaLink) {
+    event.preventDefault();
+    if (event.isTrusted && conv) {
+      glue.openChatPage?.(conv.uid, Number(metaLink.dataset.msgIndex));
+    }
+    return;
+  }
   // Links in answers open in a new tab, never inside the panel, and only on
   // the user's own click.
   const link = event.target.closest("a[href]");
@@ -3178,7 +3227,7 @@ function hostOf(tab) {
   try {
     host = uri?.displayHost || "";
   } catch {}
-  return host || uri?.spec || tab.label || "";
+  return host || pageAddress(uri?.spec ?? "") || tab.label || "";
 }
 
 /** The shown task's tab for the card, and whether the agent works on it; null without one. */
@@ -3268,7 +3317,9 @@ function renderLive() {
   fillSource(els.liveSrc, from ?? "");
   els.liveText.textContent =
     held === "takeover" ? `You have control on ${host}` : held ? `Waiting for you on ${host}` : live ? `Live on ${host}` : host;
-  els.liveText.title = [tab.label, tab.linkedBrowser?.currentURI?.spec].filter(Boolean).join("\n");
+  const liveSpec = tab.linkedBrowser?.currentURI?.spec ?? "";
+  const liveTitle = tab.linkedBrowser?.contentTitle?.trim() ? tab.label : (/^(https?|file):/.test(liveSpec) ? "" : tab.label);
+  els.liveText.title = [liveTitle, pageAddress(liveSpec)].filter(Boolean).join("\n");
   els.watch.hidden = watching;
   els.watchHint.hidden = !watching;
   // After a refusal, zenius's card on the page holds the user's choices, with
