@@ -337,9 +337,9 @@ test("ui.sidebarStatus names the config it reads, and says when it's missing; wh
         agents: [],
         folder: empty.root,
         node: null,
-        clis: { claude: null, codex: null },
-        adapters: { claude: false, codex: false },
-        missing: `No agent found. Install Claude Code (curl -fsSL https://claude.ai/install.sh | bash) or Codex (curl -fsSL https://chatgpt.com/codex/install.sh | sh) in Terminal, then run claude or codex there to sign in; run zenius's installer again, for its agent adapters in ${typed(empty.root)}.`,
+        clis: { claude: null, codex: null, gemini: null },
+        adapters: { claude: false, codex: false, gemini: true },
+        missing: `No agent found. Install Claude Code (curl -fsSL https://claude.ai/install.sh | bash), Codex (curl -fsSL https://chatgpt.com/codex/install.sh | sh) or Gemini (curl -fsSL https://antigravity.google/cli/install.sh | bash) in Terminal, then run claude, codex or agy there to sign in; run zenius's installer again, for its agent adapters in ${typed(empty.root)}.`,
       },
     });
   } finally {
@@ -366,7 +366,7 @@ const SYSTEM_PATH = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", 
  * value: the built-in agents come only while the pref is unset and the
  * user's own config.json is absent, never for a path a test or a dev Zen set.
  */
-function builtinMachine(name, { node = "link", adapters = ["claude", "codex"], clis = ["claude", "codex"] } = {}) {
+function builtinMachine(name, { node = "link", adapters = ["claude", "codex"], clis = ["claude", "codex", "agy"] } = {}) {
   const base = join(dir, "builtin", name);
   const root = join(base, "agents");
   const bin = join(base, "bin");
@@ -390,7 +390,15 @@ function builtinMachine(name, { node = "link", adapters = ["claude", "codex"], c
     );
   }
   for (const id of clis) {
-    writeFileSync(join(bin, id), "#!/bin/sh\nexit 0\n");
+    if (id === "agy") {
+      const args = [join(FIX, "mock_agent.py"), join(dir, "logs", `builtin-${name}-gemini.log`), "--gemini"];
+      writeFileSync(
+        join(bin, "agy"),
+        `#!${process.execPath}\nconst { spawn } = require("node:child_process");\nconst child = spawn("python3", ${JSON.stringify(args)}, { stdio: "inherit" });\nchild.on("exit", code => process.exit(code ?? 1));\n`
+      );
+    } else {
+      writeFileSync(join(bin, id), "#!/bin/sh\nexit 0\n");
+    }
     chmodSync(join(bin, id), 0o755);
   }
   return { root, bin, adapter, config: "builtin", missing: join(base, "user", "config.json"), log: id => join(dir, "logs", `builtin-${name}-${id}.log`) };
@@ -418,7 +426,7 @@ test("without a config.json, the sidebar offers the user's Claude Code and Codex
   const m = builtinMachine("full");
   try {
     const out = await chrome(USE_BUILTIN, m);
-    const path = [m.root, dirname(realpathSync(process.execPath)), m.bin, ...SYSTEM_PATH].join(":");
+    const path = [...new Set([m.root, dirname(realpathSync(process.execPath)), m.bin, ...SYSTEM_PATH])].join(":");
     assert.deepEqual(out, {
       builtin: true,
       config: {
@@ -426,6 +434,12 @@ test("without a config.json, the sidebar offers the user's Claude Code and Codex
         agents: {
           claude: { name: "Claude Code", command: join(m.root, "node"), args: [m.adapter.claude], env: { CLAUDE_CODE_EXECUTABLE: join(m.bin, "claude"), PATH: path } },
           codex: { name: "Codex", command: join(m.root, "node"), args: [m.adapter.codex], env: { CODEX_PATH: join(m.bin, "codex"), PATH: path } },
+          gemini: {
+            name: "Gemini",
+            command: join(m.bin, "agy"),
+            args: ["acp", "--sandbox", "--include-default-customizations=false", "--disable-telemetry"],
+            env: { PATH: path },
+          },
         },
       },
     });
@@ -434,21 +448,21 @@ test("without a config.json, the sidebar offers the user's Claude Code and Codex
       const { adapterOf, hookCommand } = ChromeUtils.importESModule("chrome://userscripts/content/agent-sidebar/workspace.sys.mjs");
       const agents = AS.config.agents;
       return {
-        adapters: { claude: adapterOf(agents.claude), codex: adapterOf(agents.codex) },
-        available: { claude: AS.harnessAvailable("claude").ok, codex: AS.harnessAvailable("codex").ok },
+        adapters: { claude: adapterOf(agents.claude), codex: adapterOf(agents.codex), gemini: adapterOf(agents.gemini) },
+        available: { claude: AS.harnessAvailable("claude").ok, codex: AS.harnessAvailable("codex").ok, gemini: AS.harnessAvailable("gemini").ok },
         hook: hookCommand(agents.claude, "chat", AS.base),
         status: await ChromeUtils.importESModule("chrome://userscripts/content/zenius/ui/sidebarstatus.sys.mjs").sidebarStatus(),
       };
     `);
-    assert.deepEqual(more.adapters, { claude: "claude", codex: "codex" }, "each is recognized as its adapter, so its limits apply");
-    assert.deepEqual(more.available, { claude: true, codex: true });
+    assert.deepEqual(more.adapters, { claude: "claude", codex: "codex", gemini: "gemini" }, "each is recognized as its adapter, so its limits apply");
+    assert.deepEqual(more.available, { claude: true, codex: true, gemini: true });
     assert.ok(more.hook.startsWith(`'${join(m.root, "node")}' `), `the hooks run on the same Node: ${more.hook}`);
     assert.deepEqual(more.status.builtin, {
-      agents: ["claude", "codex"],
+      agents: ["claude", "codex", "gemini"],
       folder: m.root,
       node: join(m.root, "node"),
-      clis: { claude: join(m.bin, "claude"), codex: join(m.bin, "codex") },
-      adapters: { claude: true, codex: true },
+      clis: { claude: join(m.bin, "claude"), codex: join(m.bin, "codex"), gemini: join(m.bin, "agy") },
+      adapters: { claude: true, codex: true, gemini: true },
       missing: null,
     });
     assert.equal(more.status.config, "builtin");
@@ -468,9 +482,10 @@ test("without a config.json, the sidebar offers the user's Claude Code and Codex
 test("without a config.json, what's missing is one line: no CLI, no adapters, Node's link broken; one CLI alone is offered alone; a config.json the pref names wins, a missing one or one that can't be read fails as before, though the built-ins could run (a test's or a dev Zen's path must never run the user's own Claude Code), and 'none' means no agents", async () => {
   const machines = {
     noCli: builtinMachine("no-cli", { clis: [] }),
-    noAdapters: builtinMachine("no-adapters", { adapters: [] }),
-    broken: builtinMachine("broken-node", { node: "broken" }),
+    noAdapters: builtinMachine("no-adapters", { adapters: [], clis: ["claude", "codex"] }),
+    broken: builtinMachine("broken-node", { node: "broken", clis: ["claude", "codex"] }),
     codexOnly: builtinMachine("codex-only", { clis: ["codex"] }),
+    geminiOnly: builtinMachine("gemini-only", { node: null, adapters: [], clis: ["agy"] }),
   };
   const bad = join(dir, "builtin", "bad.json");
   writeFileSync(bad, "{ not json");
@@ -490,6 +505,8 @@ test("without a config.json, what's missing is one line: no CLI, no adapters, No
     assert.deepEqual(out.broken, { error: `No agent found. Run zenius's installer again, since its link to Node (${typed(join(machines.broken.root, "node"))}) is missing or broken.`, config: null, builtin: false });
     assert.equal(out.codexOnly.config.default, "codex");
     assert.deepEqual(Object.keys(out.codexOnly.config.agents), ["codex"], "only the agent whose CLI is there");
+    assert.equal(out.geminiOnly.config.default, "gemini");
+    assert.deepEqual(Object.keys(out.geminiOnly.config.agents), ["gemini"], "agy runs directly without ~/.zenius/agents");
     assert.deepEqual(Object.keys(out.own.config.agents), ["mock", "mockclaude"], "the user's own config wins");
     assert.equal(out.own.builtin, false);
     assert.deepEqual(out.missing, { error: `No agent configured (could not read ${full.missing}). Run install.sh first.`, config: null, builtin: false }, "a path the pref names that's missing fails as before");
@@ -506,14 +523,15 @@ test("without a config.json, what's missing is one line: no CLI, no adapters, No
 // With neither CLI: each vendor's install command (checked against their
 // docs), the CLI to run once to sign in, and that no restart is needed.
 const NO_CLI =
-  "No agent found. Install Claude Code (curl -fsSL https://claude.ai/install.sh | bash) or Codex (curl -fsSL https://chatgpt.com/codex/install.sh | sh) in Terminal, then run claude or codex there to sign in. The sidebar finds it without a restart.";
+  "No agent found. Install Claude Code (curl -fsSL https://claude.ai/install.sh | bash), Codex (curl -fsSL https://chatgpt.com/codex/install.sh | sh) or Gemini (curl -fsSL https://antigravity.google/cli/install.sh | bash) in Terminal, then run claude, codex or agy there to sign in. The sidebar finds it without a restart.";
 // The same as the panel lays it out (fillNoAgent): each install command on
 // a line of its own, under its agent's name.
 const NO_CLI_LINES = [
   "No agent found. Install one in Terminal:",
   "Claude Code: curl -fsSL https://claude.ai/install.sh | bash",
   "Codex: curl -fsSL https://chatgpt.com/codex/install.sh | sh",
-  "Then run claude or codex there to sign in. The sidebar finds it without a restart.",
+  "Gemini: curl -fsSL https://antigravity.google/cli/install.sh | bash",
+  "Then run claude, codex or agy there to sign in. The sidebar finds it without a restart.",
 ];
 // Where each command may break: at a space, a pipe going with its shell. A
 // URL breaks between its pieces too, only where it can't fit whole (the
@@ -521,6 +539,7 @@ const NO_CLI_LINES = [
 const NO_CLI_WORDS = [
   ["curl", "-fsSL", "https://claude.ai/install.sh", "| bash"],
   ["curl", "-fsSL", "https://chatgpt.com/codex/install.sh", "| sh"],
+  ["curl", "-fsSL", "https://antigravity.google/cli/install.sh", "| bash"],
 ];
 
 test("with no agent, the empty chat says what to install and run to sign in, each command on a line of its own as code to copy, in place of the hints, and a question's error says it the same way; a CLI installed while Zen runs is found with no restart, as a question goes out, the picker opens or the box takes the focus; a chat made while none could run goes to the agent installed", async () => {
@@ -628,10 +647,11 @@ test("with no agent, the empty chat says what to install and run to sign in, eac
         res.asked = { ...view(), agent: conv.harness, answer: (conv.messages.findLast(m => m.role === "assistant")?.text ?? "").split(" | ")[0] };
         // Claude Code isn't installed yet: the sidebar says so, naming no config.json.
         res.claudeMissing = { reason: AS.harnessAvailable("claude").reason, start: await AS.connection("claude", "chat").then(() => "started", e => e.message) };
-        // Then Claude Code: the picker finds it.
+        // Then Claude Code and Gemini: the picker finds both.
         await install(arg.later, "claude");
+        await install(arg.later, "agy");
         await openPicker();
-        await S.until(() => bar()?.length === 2);
+        await S.until(() => bar()?.length === 3);
         res.bar = bar();
         key("Escape");
         // Another machine: the box's focus finds Claude Code.
@@ -655,7 +675,14 @@ test("with no agent, the empty chat says what to install and run to sign in, eac
       out.none,
       {
         line: { lines: NO_CLI_LINES, whole: true, words: NO_CLI_WORDS, align: "start" },
-        code: ["curl -fsSL https://claude.ai/install.sh | bash", "curl -fsSL https://chatgpt.com/codex/install.sh | sh", "claude", "codex"],
+        code: [
+          "curl -fsSL https://claude.ai/install.sh | bash",
+          "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+          "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+          "claude",
+          "codex",
+          "agy",
+        ],
         hints: false,
         picker: false,
         box: "no agent found",
@@ -674,7 +701,7 @@ test("with no agent, the empty chat says what to install and run to sign in, eac
     // connection()'s own words, or mustRun's when an earlier test's Claude
     // Code process still runs in this suite's Zen.
     assert.match(out.claudeMissing.start, /^(Claude Code can't run in the sidebar: )?Claude Code isn't installed\.$/);
-    assert.deepEqual(out.bar, ["Claude", "GPT (open)"], "Claude Code joins the picker");
+    assert.deepEqual(out.bar, ["Claude", "GPT (open)", "Gemini"], "Claude Code and Gemini join the picker");
     assert.equal(out.focusNone, true);
     assert.deepEqual(out.focused, { line: null, code: [], hints: true, picker: true, box: "Ask about this page…", agent: "claude" }, "the box's focus found Claude Code");
   } finally {
@@ -706,11 +733,11 @@ test("with the pref unset and no config.json of the user's own, the sidebar offe
         Services.prefs.setStringPref(${JSON.stringify(PREF)}, "none");
       }
     `, m);
-    assert.deepEqual(out.agents, ["claude", "codex"]);
+    assert.deepEqual(out.agents, ["claude", "codex", "gemini"]);
     assert.equal(out.builtin, true);
     assert.equal(out.status.config, "builtin");
     assert.equal(out.status.configPath, USER_CONFIG);
-    assert.deepEqual(out.status.builtin.agents, ["claude", "codex"]);
+    assert.deepEqual(out.status.builtin.agents, ["claude", "codex", "gemini"]);
     assert.equal(existsSync(dirname(USER_CONFIG)), folder, "nothing was written where the user's config.json would be");
   } finally {
     await leaveBuiltin();
@@ -12044,4 +12071,154 @@ test("the agent's note names what the hand back reloaded or cleared, and that fo
   assert.ok(out.focus.endsWith("go on there.\nFocus emulation is off again: call emulate_focus if a page still needs it.\n</zenius-note>"), out.focus);
   assert.equal(out.chat, `You gave ${iso("\u05d3\u05d5\u05d0\u05e8.example")} back to ${iso("Codex")}.`);
   assert.equal(out.chatNoSite, `You gave the task back to ${iso("Claude Code")}.`);
+});
+
+test("Gemini startup and error handling: missing CLI, exit on initialize, initialize timeout, unsupported ACP version (0.9.0 and 2.0.0), and signed-out user each end in one clear line in the chat and leave no process running", async () => {
+  const errDir = join(dir, "gemini-errors");
+  mkdirSync(errDir, { recursive: true });
+  const pidsFile = join(errDir, "pids.txt");
+  writeFileSync(pidsFile, "");
+
+  const writeAgy = (name, body) => {
+    const sub = join(errDir, name);
+    mkdirSync(sub, { recursive: true });
+    const bin = join(sub, "agy");
+    writeFileSync(
+      bin,
+      `#!${process.execPath}\nconst fs = require("node:fs");\nfs.appendFileSync(${JSON.stringify(pidsFile)}, ${JSON.stringify(name)} + ":" + process.pid + "\\n");\n${body}\n`,
+      { mode: 0o755 }
+    );
+    return sub;
+  };
+
+  const cases = {
+    missing: join(errDir, "empty-bin"),
+    exitInit: writeAgy("exitInit", `process.stderr.write("fatal startup crash\\nextra stack line\\n"); process.exit(1);`),
+    hangInit: writeAgy("hangInit", `setInterval(() => {}, 10000); process.stdin.resume();`),
+    oldVer: writeAgy(
+      "oldVer",
+      `process.stdin.setEncoding("utf8").on("data", chunk => {
+        for (const line of chunk.split("\\n").filter(Boolean)) {
+          const m = JSON.parse(line);
+          if (m.method === "initialize") {
+            process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { name: "Antigravity ACP Server", version: "0.9.0" } } }) + "\\n");
+          }
+        }
+      }); setInterval(() => {}, 10000);`
+    ),
+    majorVer: writeAgy(
+      "majorVer",
+      `process.stdin.setEncoding("utf8").on("data", chunk => {
+        for (const line of chunk.split("\\n").filter(Boolean)) {
+          const m = JSON.parse(line);
+          if (m.method === "initialize") {
+            process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { name: "Antigravity ACP Server", version: "2.0.0" } } }) + "\\n");
+          }
+        }
+      }); setInterval(() => {}, 10000);`
+    ),
+    signedOut: writeAgy(
+      "signedOut",
+      `process.stdin.setEncoding("utf8").on("data", chunk => {
+        for (const line of chunk.split("\\n").filter(Boolean)) {
+          const m = JSON.parse(line);
+          if (m.method === "initialize") {
+            process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { name: "Antigravity ACP Server", version: "1.5.16" } } }) + "\\n");
+          } else if (m.method === "session/new") {
+            process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: "Authentication required: user is signed out" } }) + "\\n");
+          }
+        }
+      }); setInterval(() => {}, 10000);`
+    ),
+  };
+  mkdirSync(cases.missing, { recursive: true });
+  const dummyMachine = builtinMachine("gemini-err-claude", { clis: ["claude"] });
+
+  try {
+    const missingCfg = join(errDir, "missing-agy-config.json");
+    writeFileSync(
+      missingCfg,
+      JSON.stringify({
+        default: "gemini",
+        agents: { gemini: { name: "Gemini", command: join(errDir, "no-such-agy"), args: ["acp"] } },
+      })
+    );
+    const out = await chrome(
+      `const AS = win.ucAgentSidebar.AgentService;
+       Services.prefs.setIntPref("uc.agent-sidebar.init-timeout-ms", 1200);
+       Services.prefs.setStringPref(${JSON.stringify(PREF_BUILTIN_ROOT)}, arg.root);
+       const results = {};
+       try {
+         for (const [name, binDir] of Object.entries(arg.cases)) {
+           for (const conn of [...AS.conns.values()]) AS.stop(conn);
+           Services.prefs.setStringPref(${JSON.stringify(PREF)}, "builtin");
+           Services.prefs.setStringPref(${JSON.stringify(PREF_BUILTIN_SEARCH)}, arg.claudeBin + ":" + binDir);
+           await AS.loadConfig();
+           const conv = AS.createConversation("chat");
+           conv.harness = "gemini";
+           if (name === "missing") conv.parkedId = "gemini-earlier-session";
+           await AS.send(conv, { question: "Hello " + name });
+           const err = conv.messages.findLast(m => m.role === "error")?.text ?? null;
+           const geminiConns = [...AS.conns.keys()].filter(k => k.startsWith("gemini"));
+           AS.forget(conv);
+           results[name] = { error: err, conns: geminiConns };
+         }
+         // Also check config.json naming a missing agy executable path.
+         Services.prefs.setStringPref(${JSON.stringify(PREF)}, arg.missingCfg);
+         await AS.loadConfig();
+         const conv = AS.createConversation("chat");
+         conv.harness = "gemini";
+         await AS.send(conv, { question: "Hello missingBinary" });
+         results.missingBinary = {
+           error: conv.messages.findLast(m => m.role === "error")?.text ?? null,
+           conns: [...AS.conns.keys()].filter(k => k.startsWith("gemini")),
+         };
+         AS.forget(conv);
+         return results;
+       } finally {
+         Services.prefs.clearUserPref("uc.agent-sidebar.init-timeout-ms");
+         for (const conn of [...AS.conns.values()]) AS.stop(conn);
+       }`,
+      { root: dummyMachine.root, claudeBin: dummyMachine.bin, cases, missingCfg }
+    );
+
+    for (const [name, res] of Object.entries(out)) {
+      assert.equal(typeof res.error, "string", `${name} showed an error`);
+      assert.equal(res.error.includes("\n"), false, `${name} error must be one single line: ${JSON.stringify(res.error)}`);
+      assert.deepEqual(res.conns, [], `${name} left no Gemini connection in AgentService.conns`);
+    }
+    assert.equal(out.missing.error, "Gemini isn't installed.");
+    assert.match(out.missingBinary.error, /^Could not start Gemini: /);
+    assert.match(out.exitInit.error, /^Could not start Gemini: the agent stopped \(exit code 1\) \(extra stack line\)\.$/);
+    assert.equal(out.hangInit.error, "Could not start Gemini: initialize timed out.");
+    assert.equal(out.oldVer.error, "Unsupported Gemini ACP server (Antigravity ACP Server 0.9.0); zenius supports Antigravity ACP Server 1.5+.");
+    assert.equal(out.majorVer.error, "Unsupported Gemini ACP server (Antigravity ACP Server 2.0.0); zenius supports Antigravity ACP Server 1.5+.");
+    assert.equal(out.signedOut.error, "Authentication required: user is signed out. Log in to Gemini (agy) in Terminal, then ask again.");
+
+    // Wait briefly for OS process reaping and verify zero spawned agy processes remain alive.
+    const alivePids = async () => {
+      const recorded = readFileSync(pidsFile, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map(line => ({ line, pid: Number(line.split(":")[1]) }));
+      return recorded.filter(({ pid }) => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      });
+    };
+    const deadline = Date.now() + 3000;
+    while ((await alivePids()).length > 0 && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 50));
+    }
+    const lingering = await alivePids();
+    assert.deepEqual(lingering, [], "every failed/unsupported/signed-out Gemini process exited cleanly");
+  } finally {
+    await leaveBuiltin();
+    await useMock();
+  }
 });

@@ -1,7 +1,7 @@
 # The agent sidebar
 
-zenius's in-browser agent: its agent sidebar (Codex or Claude Code over
-ACP, in Zen's sidebar, ⌘⇧A), with two modes. This page is the contract
+zenius's in-browser agent: its agent sidebar (Claude Code, Codex or Gemini
+over ACP, in Zen's sidebar, ⌘⇧A), with two modes. This page is the contract
 tests go by: the names below stay stable, and a change to one changes its
 tests in the same commit.
 
@@ -738,7 +738,7 @@ The panel (`panel.html`, its own document, so bare ids):
 | `#attach`, `#switch` > `#to-chat`, `#to-work` | '+' and the switch; the shown mode's button has `aria-pressed="true"` |
 | `#needs` | Inside `#to-work`: the tasks that need the user, hidden at 0; its orange is `var(--needs-color)` |
 | `#pickers` > `#pick` > `#pick-model`, `#pick-effort` | The chat's model and its effort ("Opus 5.5 Low", the effort in gray), one button (`aria-expanded` while the picker is open). It opens `#picker`, while the agent answers too: a pick then, of a model or an effort, shows here and is saved at once, with no note, and the running turn keeps its model, as a steer into it does. The session gets the pick when the turn ends, however it ends, before anything queued goes out, so the next answer runs with it (`AgentService.pickModel`, `modelToSession`; claude-agent-acp 0.107.0 would switch the running turn's model, codex-acp 2.6.0 keeps it for its next turn). One the agent refuses then says "Could not change the model", and the label goes back to the session's. There is no `#harness` |
-| `#picker` > `#pick-search`, `#pick-fam`, `#pick-list` | The model picker, an opaque card over the chat that opens upward from the composer. `#pick-search` (role `combobox`) keeps the focus and filters the open family; its `aria-activedescendant` is the active row or effort. `#pick-fam` (role `tablist`) has a `button[role=tab][data-harness]` per family: Claude (Claude Code's models), then GPT (Codex's), then other agents by name. It holds every agent that may run here (`AgentService.harnessAvailable(id)`) and the chat's own. It's hidden while only one family is left, as when the user sets `zenius.agentSidebar.allowCodex` to false. A task keeps its agent, so there the other families are disabled. So they are while the agent answers: another family's model starts a new chat, which would take the answer with it, so its tab says it waits for the answer to end |
+| `#picker` > `#pick-search`, `#pick-fam`, `#pick-list` | The model picker, an opaque card over the chat that opens upward from the composer. `#pick-search` (role `combobox`) keeps the focus and filters the open family; its `aria-activedescendant` is the active row or effort. `#pick-fam` (role `tablist`) has a `button[role=tab][data-harness]` per family: Claude (Claude Code's models), then GPT (Codex's), then Gemini (`agy acp`'s), then other agents by name. It holds every agent that may run here (`AgentService.harnessAvailable(id)`) and the chat's own. It's hidden while only one family is left, as when the user sets `zenius.agentSidebar.allowCodex` and `zenius.agentSidebar.allowGemini` to false. A task keeps its agent, so there the other families are disabled. So they are while the agent answers: another family's model starts a new chat, which would take the answer with it, so its tab says it waits for the answer to end |
 | `#pick-list` > `.pick-row[data-value][data-effort]` | The open family's models, role `option`, of the newest generation only: the major version in each name, read from the agent's own list, so a new generation replaces the old by itself. Claude Code's "Default (recommended)" isn't one, since it names no model. A chat on it shows, and checks, the model the agent names for it (the entry's description, "Opus 5.5"), and where the agent names none it runs on the newest generation's first model, the one shown in its place (`concreteModel`, `applyPreferredOptions`). Models without a version come first, then a `.pick-rule`. Each row shows the effort its model runs with: `AgentService.effortFor`, each model's own, in `uc.agent-sidebar.<harness>.efforts`. `aria-selected="true"` and a ✓ mark the chat's model; `.active` is the row the keys or the pointer are on. A click picks the model with its own effort. An agent that hasn't reported its models in this profile has one row, its name, which starts a chat on it. On another family's tab, the sidebar asks that agent for them (`AgentService.learnOptions`), once per agent while Zen runs: a session opened only for that in the chat's folder, with no question, and closed. The rows fill in when they come |
 | `#pick-fly` > `.pick-eff[data-value]` | The efforts the agent offers, in a flyout beside the active row, role `listbox`. It opens when the pointer rests on a row or on → (← closes it). A click, or Enter, picks the row's model with that effort, which becomes the model's own. Esc closes the flyout, then the picker, with the focus back in `#input` |
 | `#stop`, `#send` | One shows at a time |
@@ -940,31 +940,34 @@ token and shows no row.
 - Without that file (no other way of failing counts), and only while
   `uc.agent-sidebar.config` is unset, the sidebar offers its built-in
   agents (`builtin.sys.mjs`), built in memory at each `loadConfig`: the
-  user's own Claude Code and Codex, through the ACP adapters that zenius's
-  installer puts in `~/.zenius/agents`. A path the pref names never falls
-  back to them, so a test's or a dev Zen's scratch path can't run the
-  user's own Claude Code with their sign-in: a missing one fails as before.
+  user's own Claude Code and Codex through the ACP adapters that zenius's
+  installer puts in `~/.zenius/agents`, and the user's own Gemini (`agy acp`,
+  pinned to `Antigravity ACP Server` `1.5+` in `1.x`). A path the pref names
+  never falls back to them, so a test's or a dev Zen's scratch path can't run
+  the user's own Claude Code with their sign-in: a missing one fails as before.
   - The installer copies `runtime/agents/package.json` and its lock there,
     then runs `npm ci --omit=dev --omit=optional --ignore-scripts --no-audit
     --no-fund --loglevel=error`. The lock
     pins claude-agent-acp 0.107.0 and codex-acp 2.6.0, and leaves out the
     SDKs' bundled CLIs. `node` there is a link to the user's Node 22.3 or
     later.
-  - Each agent runs `~/.zenius/agents/node <adapter>/dist/index.js` with its
-    CLI in `CLAUDE_CODE_EXECUTABLE` or `CODEX_PATH`, and with the Node
-    and CLI folders first in its PATH. The CLI comes from Claude Code's or
-    Codex's usual install folders: `~/.local/bin`, `~/.claude/local`,
+  - Claude Code and Codex run `~/.zenius/agents/node <adapter>/dist/index.js`
+    with their CLI in `CLAUDE_CODE_EXECUTABLE` or `CODEX_PATH`, and Gemini
+    runs `agy acp --sandbox --include-default-customizations=false
+    --disable-telemetry` directly, with the Node and CLI folders first in
+    PATH. Each CLI (`claude`, `codex`, `agy`) comes from the vendors' usual
+    install folders: `~/.local/bin`, `~/.claude/local`,
     Homebrew, `/usr/local/bin`, npm's global folders (`~/.npm-global`,
     Volta, Bun, nvm), then Zen's PATH.
   - An agent is offered only when its CLI is there, and Claude Code comes
-    first. A desktop app's own copy isn't looked for: each app hands its
-    sign-in only to its copy, so one that zenius started would be signed
-    out.
+    first, then Codex, then Gemini. A desktop app's own copy isn't looked
+    for: each app hands its sign-in only to its copy, so one that zenius
+    started would be signed out.
   - When none can run, the sidebar says in one line what's missing
-    (`AgentService.missing`): with neither CLI, each vendor's install
-    command (`INSTALL_COMMANDS`, the first its docs give; both put the CLI
-    in `~/.local/bin` and need no npm), the CLI to run once in Terminal to
-    sign in, and that the sidebar finds one without a restart. An empty chat
+    (`AgentService.missing`): with no CLI, each vendor's install
+    command (`INSTALL_COMMANDS`, the first its docs give; all three put the
+    CLI in `~/.local/bin` and need no npm), the CLI to run once in Terminal to
+    sign in (`claude`, `codex` or `agy`), and that the sidebar finds one without a restart. An empty chat
     shows it in place of its hints, laid out left-aligned (`#no-agent`,
     builtinAgents' `lines`, `fillNoAgent`): each install command in a block
     of code of its own under its agent's name, whose words never break, so
@@ -989,14 +992,14 @@ token and shows no row.
 
 ## The agents' limits
 
-Nothing goes into `~/.claude` or `~/.codex`, and the user's config.json is
-only read.
+Nothing goes into `~/.claude`, `~/.codex` or `~/.gemini`, and the user's
+config.json is only read.
 
 - The workspace is `<profile>/agent-sidebar-workspace/`, with one folder for
-  each adapter, `claude/` and `codex/`, so Codex's sandboxed writes can't
-  reach Claude Code's settings. Each session runs in its adapter's folder,
+  each adapter, `claude/`, `codex/` and `gemini/`, so one agent's writes
+  can't reach another's settings. Each session runs in its adapter's folder,
   whatever cwd config.json names.
-- The limit files (`CLAUDE.md`, `AGENTS.md`, and Claude Code's
+- The limit files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, and Claude Code's
   `.claude/settings.json`) are written afresh right before each session
   starts, not only at startup, and read back afterwards. If that fails, no
   agent starts.
@@ -1093,6 +1096,24 @@ only read.
   Codex's own warnings (such as one about a key in the user's
   `config.toml`) as notices, which the sidebar logs, and not as the start
   of an answer. An agent's error notice shows in the chat as a note.
+- Gemini (`agy acp`, checked at `initialize` by `checkGeminiServer` for
+  `Antigravity ACP Server` `1.5+` in `1.x`, failing closed and stopping the
+  process on any other server or major/minor version) runs with enforced CLI
+  flags (`geminiArguments`, over whatever `config.json` passes): `--sandbox`,
+  `--include-default-customizations=false` (so the user's `~/.gemini` skills,
+  rules, plugins, hooks and MCP servers stay out), and `--disable-telemetry`,
+  stripping `--dangerously-skip-permissions`, `--add-dir` and `--ide-mcp-port`.
+  Each session opens in `gemini/chat/` or `gemini/work/` (`GEMINI.md` and
+  `AGENTS.md` written afresh), gets zenius's MCP server (`--docs-only` in
+  Chat, `--sidebar` with the chat's task and uid in Work), and locks ACP's
+  `mode` config option to `"default"` on session open so every shell or file
+  write asks for permission via `session/request_permission`. `AgentService.onRequest`
+  applies the exact same permission rule as for Claude Code and Codex: only a
+  tracked `zenius` MCP call in Work (`mcp_zenius_*` matched by `tool.toolName`
+  alone when `tool.adapter === "gemini"`) reaches the user, and every other
+  request is refused unseen. On by default (`zenius.agentSidebar.allowGemini`,
+  set on Zen's default branch so `about:config` lists it); setting it to false
+  turns Gemini off at once, running processes included.
 - A new chat's agent is the user's last pick in the sidebar, then
   config.json's default when it may run, then Claude Code. A fallback while
   an agent is off isn't kept as a pick.

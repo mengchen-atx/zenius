@@ -71,8 +71,8 @@ Open Zen once so it makes your profile, then quit it.
 
 Each way to install below needs [Zen](https://zen-browser.app) and
 [Node.js](https://nodejs.org) 22.3 or later. Zen's agent sidebar also
-needs Claude Code or Codex, installed as a command and signed in. In
-Terminal:
+needs Claude Code, Codex or Gemini (`agy`), installed as a command and
+signed in. In Terminal:
 
 - **Claude Code:** `curl -fsSL https://claude.ai/install.sh | bash`, or on
   macOS `brew install --cask claude-code`. Then run `claude` and follow
@@ -80,18 +80,20 @@ Terminal:
 - **Codex:** `curl -fsSL https://chatgpt.com/codex/install.sh | sh`, or
   `npm install -g @openai/codex`, or on macOS `brew install --cask codex`.
   Then run `codex` and choose **Sign in with ChatGPT**.
+- **Gemini:** `curl -fsSL https://antigravity.google/cli/install.sh | bash`.
+  Then run `agy` and follow the prompts in your browser to sign in.
 
-The sidebar looks for `claude` and `codex` in `~/.local/bin`, where both
-vendors' installers put them, then in `~/.claude/local`,
+The sidebar looks for `claude`, `codex` and `agy` in `~/.local/bin`, where
+all three vendors' installers put them, then in `~/.claude/local`,
 `/opt/homebrew/bin`, `/usr/local/bin`, npm's global folders
 (`~/.npm-global`, Volta, Bun, nvm) and the `PATH` Zen started with. On a
 Mac, Zen opened from the Dock, Finder or Spotlight doesn't get your shell's
-`PATH`, so the sidebar misses a `claude` or `codex` that only your shell
-finds, such as one through fnm, asdf, mise or another npm folder. The
+`PATH`, so the sidebar misses a `claude`, `codex` or `agy` that only your
+shell finds, such as one through fnm, asdf, mise or another npm folder. The
 vendors' installers and Homebrew put it where the sidebar looks. A copy
 inside a desktop app isn't used, since the app's sign-in goes only to its
-own copy. With neither, the sidebar says what to install. It finds one you
-install later, with no need to reinstall zen(ius).
+own copy. With none of them, the sidebar says what to install. It finds one
+you install later, with no need to reinstall zen(ius).
 
 Pick one way to install zen(ius):
 
@@ -190,8 +192,8 @@ allows.
 ### 2. Try your first task
 
 **In Zen's sidebar.** Press ⌘⇧A (Ctrl+Shift+A on Linux) to open the agent
-sidebar. It runs the Claude Code or Codex you've installed, so sign in to
-one first, as in a terminal. Choose **+ New task**, or type `>` and your
+sidebar. It runs the Claude Code, Codex or Gemini (`agy`) you've installed,
+so sign in to one first, as in a terminal. Choose **+ New task**, or type `>` and your
 task in the address bar, for example:
 
 ```
@@ -267,7 +269,7 @@ anything else it reads does.
 | **Watch and take over at any moment** | Open the Agents Space, or press Watch on the sidebar's live card, to see the agent's cursor and a label for each action on the real page. Click or type there and zen(ius) asks whether you're taking over. The agent then waits for your Resume agent. |
 | **Code, not clicks** | Agents write short JavaScript against zen(ius)'s API: one script goes to a page, fills, clicks, waits and reads in a single call, instead of one command and one look at the page for each step. |
 | **Any agent: CLI, SDK or MCP** | Anything that can run a command can drive zen(ius) with `zenius nodejs`, Node programs can import the SDK, and `zenius mcp` serves the same steps as MCP tools, each shown as a step you can read (`Open …`, `Click "…"`). |
-| **An agent in Zen's sidebar** | ⌘⇧A opens Claude Code or Codex in the sidebar. Chat answers about the page you're on. Work runs a task in its own tabs, with each step on a line and a live picture of its page. Its agents get the browser and web search, with no shell and no file writes. |
+| **An agent in Zen's sidebar** | ⌘⇧A opens Claude Code, Codex or Gemini in the sidebar. Chat answers about the page you're on. Work runs a task in its own tabs, with each step on a line and a live picture of its page. Its agents get the browser and web search, with no shell and no file writes. |
 | **Every task in one place** | The sidebar lists every zen(ius) task, whoever started it: the sidebar, an agent in your terminal, or a script, with where each came from. Stop one there, and its agent's next step ends with a clear stop. |
 | **Safety that acts on evidence** | zen(ius) trusts the agent and stays out of your way until there's evidence. If the agent's code left something in a page that could catch what you type, the page is reloaded clean before you use it. A page on Safe Browsing's lists, or one the agent flagged, shows you a warning. Your saved logins and cards fill nothing in while the agent drives, and the passwords, card details and one-time codes filled while you hold a tab are cleared before the agent gets it back. |
 

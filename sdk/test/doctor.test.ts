@@ -1080,6 +1080,14 @@ describe("zenius doctor's sidebar check", () => {
     assert.equal(sidebar.status, "ok", sidebar.details.join("\n"));
     assert.equal(sidebar.summary, `zenius's on disk; loaded in 2 windows, config ${SIDEBAR_OK.configPath}; Codex is off (zenius.agentSidebar.allowCodex = false)`);
     assert.deepEqual(sidebar.details, []);
+
+    writeFileSync(userJs, readFileSync(userJs, "utf8") + 'user_pref("zenius.agentSidebar.allowGemini", false);\n');
+    sidebar = byId(await doctor(fixture.options())).sidebar;
+    assert.equal(sidebar.status, "ok", sidebar.details.join("\n"));
+    assert.equal(
+      sidebar.summary,
+      `zenius's on disk; loaded in 2 windows, config ${SIDEBAR_OK.configPath}; Codex is off (zenius.agentSidebar.allowCodex = false); Gemini is off (zenius.agentSidebar.allowGemini = false)`,
+    );
   });
 
   it("checks the file alone while Zen is closed, and a runtime from before ui.sidebarStatus", async () => {
@@ -1178,35 +1186,53 @@ describe("zenius doctor's sidebar check", () => {
     installSidebar(fixture);
     const folder = join(fixture.home, ".zenius", "agents");
     const builtin = {
-      agents: ["claude", "codex"],
+      agents: ["claude", "codex", "gemini"],
       folder,
       node: join(folder, "node"),
-      clis: { claude: "/opt/homebrew/bin/claude", codex: "/home/u/.local/bin/codex" },
-      adapters: { claude: true, codex: true },
+      clis: { claude: "/opt/homebrew/bin/claude", codex: "/home/u/.local/bin/codex", gemini: "/home/u/.local/bin/agy" },
+      adapters: { claude: true, codex: true, gemini: true },
       missing: null,
     };
     const status = (more: Record<string, unknown>) => ({ loaded: true, windows: 1, config: "builtin", configPath: "/home/u/cfg.json", builtin: { ...builtin, ...more } });
     await run(fixture, { sidebar: status({}) });
     let sidebar = byId(await doctor(fixture.options())).sidebar;
     assert.equal(sidebar.status, "ok", sidebar.details.join("\n"));
-    assert.equal(sidebar.summary, `zenius's on disk; loaded in 1 window, built-in agents (Claude Code, Codex)${CODEX_ON}`);
+    assert.equal(sidebar.summary, `zenius's on disk; loaded in 1 window, built-in agents (Claude Code, Codex, Gemini)${CODEX_ON}`);
     assert.deepEqual(sidebar.details, [
-      `With no config file at /home/u/cfg.json, the sidebar runs Claude Code (/opt/homebrew/bin/claude) and Codex (/home/u/.local/bin/codex), through the adapters in ${folder}.`,
+      `With no config file at /home/u/cfg.json, the sidebar runs Claude Code (/opt/homebrew/bin/claude), Codex (/home/u/.local/bin/codex) and Gemini (/home/u/.local/bin/agy), through the adapters in ${folder}.`,
       ...CODEX_LIMITS,
     ]);
 
-    // Codex isn't installed: Claude Code alone, and no Codex limits to list.
-    await run(fixture, { sidebar: status({ agents: ["claude"], clis: { ...builtin.clis, codex: null } }) });
+    // Codex and Gemini aren't installed: Claude Code alone, each missing CLI named by its command, and no Codex limits to list.
+    await run(fixture, { sidebar: status({ agents: ["claude"], clis: { ...builtin.clis, codex: null, gemini: null } }) });
     sidebar = byId(await doctor(fixture.options())).sidebar;
     assert.equal(sidebar.status, "ok", sidebar.details.join("\n"));
     assert.equal(sidebar.summary, "zenius's on disk; loaded in 1 window, built-in agents (Claude Code)");
     assert.deepEqual(sidebar.details, [
       `With no config file at /home/u/cfg.json, the sidebar runs Claude Code (/opt/homebrew/bin/claude), through the adapters in ${folder}.`,
       "It doesn't offer Codex, which isn't installed (no codex command found).",
+      "It doesn't offer Gemini, which isn't installed (no agy command found).",
+    ]);
+
+    // Gemini alone runs `agy acp` directly without ~/.zenius/agents.
+    await run(fixture, {
+      sidebar: status({
+        agents: ["gemini"],
+        clis: { claude: null, codex: null, gemini: "/home/u/.local/bin/agy" },
+        adapters: { claude: false, codex: false, gemini: true },
+      }),
+    });
+    sidebar = byId(await doctor(fixture.options())).sidebar;
+    assert.equal(sidebar.status, "ok", sidebar.details.join("\n"));
+    assert.equal(sidebar.summary, "zenius's on disk; loaded in 1 window, built-in agents (Gemini)");
+    assert.deepEqual(sidebar.details, [
+      "With no config file at /home/u/cfg.json, the sidebar runs Gemini (/home/u/.local/bin/agy).",
+      "It doesn't offer Claude Code, which isn't installed (no claude command found).",
+      "It doesn't offer Codex, which isn't installed (no codex command found).",
     ]);
 
     // Codex is installed, but its adapter isn't in the folder.
-    await run(fixture, { sidebar: status({ agents: ["claude"], adapters: { claude: true, codex: false } }) });
+    await run(fixture, { sidebar: status({ agents: ["claude", "gemini"], adapters: { claude: true, codex: false, gemini: true } }) });
     sidebar = byId(await doctor(fixture.options())).sidebar;
     assert.equal(sidebar.status, "ok", sidebar.details.join("\n"));
     assert.deepEqual(sidebar.details.slice(1), [
@@ -1217,8 +1243,15 @@ describe("zenius doctor's sidebar check", () => {
   it("warns with the sidebar's own line when it has no agent to offer, and when it couldn't look for one", async () => {
     const fixture = install();
     installSidebar(fixture);
-    const line = "No agent to offer: install Claude Code (claude) or Codex (codex); run zenius's installer again, for its agent adapters in ~/.zenius/agents.";
-    const builtin = { agents: [], folder: "/home/u/.zenius/agents", node: null, clis: { claude: null, codex: null }, adapters: { claude: false, codex: false }, missing: line };
+    const line = "No agent found. Install Claude Code (curl -fsSL https://claude.ai/install.sh | bash), Codex (curl -fsSL https://chatgpt.com/codex/install.sh | sh) or Gemini (curl -fsSL https://antigravity.google/cli/install.sh | bash) in Terminal, then run claude, codex or agy there to sign in; run zenius's installer again, for its agent adapters in ~/.zenius/agents.";
+    const builtin = {
+      agents: [],
+      folder: "/home/u/.zenius/agents",
+      node: null,
+      clis: { claude: null, codex: null, gemini: null },
+      adapters: { claude: false, codex: false, gemini: true },
+      missing: line,
+    };
     await run(fixture, { sidebar: { loaded: true, windows: 1, config: "missing", configPath: "/home/u/cfg.json", builtin } });
     let sidebar = byId(await doctor(fixture.options())).sidebar;
     assert.equal(sidebar.status, "warn");

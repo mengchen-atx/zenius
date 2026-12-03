@@ -35,8 +35,10 @@ import {
   agentEnvironment,
   allowFolder,
   availability,
+  checkGeminiServer,
   claudeEnvironment,
   codexEnvironment,
+  geminiArguments,
   processFolder,
   sessionLimits,
 } from "./workspace.sys.mjs";
@@ -86,7 +88,7 @@ const OPTIONS_FORMAT = 2;
 
 /** Session settings the panel header offers: the model and the effort. */
 export const MODEL_OPTION = "model";
-export const EFFORT_OPTIONS = ["reasoning_effort", "effort"];
+export const EFFORT_OPTIONS = ["reasoning_effort", "effort", "thought_level"];
 // The post-install self-check's agent (selfcheck.sys.mjs): a scope's own
 // connection, in this process, never one config.json names, never in the
 // picker (harnessList), and with no options of its own to save.
@@ -272,12 +274,29 @@ export function modelGeneration(choice) {
  * list, so a new generation replaces the old by itself. A model without a
  * version stays, and so does `keep`, the chat's own.
  */
+function modelLine(choice) {
+  const s = `${choice?.value || ""} ${choice?.name || ""}`.toLowerCase();
+  if (s.includes("gemini")) {
+    return "gemini";
+  }
+  if (s.includes("claude") || /\b(opus|sonnet|haiku)\b/.test(s)) {
+    return "claude";
+  }
+  return "default";
+}
+
 export function newestModels(choices, keep = null) {
-  const generations = choices.map(modelGeneration).filter(n => n !== null);
-  const newest = generations.length ? Math.max(...generations) : null;
+  const newestByLine = new Map();
+  for (const c of choices) {
+    const g = modelGeneration(c);
+    if (g !== null) {
+      const line = modelLine(c);
+      newestByLine.set(line, Math.max(newestByLine.get(line) ?? -Infinity, g));
+    }
+  }
   return choices.filter(c => {
     const g = modelGeneration(c);
-    return g === null || g === newest || c.value === keep;
+    return g === null || g === newestByLine.get(modelLine(c)) || c.value === keep;
   });
 }
 
@@ -321,6 +340,7 @@ class AcpConnection {
   #pending = new Map();
   #encoder = new TextEncoder();
   #stderr = [];
+  #stderrDone = null;
 
   exited = false;
   stopping = false; // stopped on purpose, after it sat unused
@@ -344,6 +364,9 @@ class AcpConnection {
 
   /** Whether session/new takes a system prompt that is added to the agent's own. */
   get appendsSystemPrompt() {
+    if (this.initResult?.agentCapabilities?._meta?.antigravity?.systemPrompt?.append) {
+      return true;
+    }
     const capability = this.initResult?.agentCapabilities?.sessionCapabilities?.systemPrompt;
     return !!capability && (!capability.mode || !!capability.mode.append);
   }
@@ -381,8 +404,9 @@ class AcpConnection {
       stderr: "pipe",
     });
     this.#readStdout();
-    this.#readStderr();
+    this.#stderrDone = this.#readStderr();
     this.#proc.wait().then(({ exitCode }) => this.#exited(exitCode));
+    const initTimeout = Math.max(100, Services.prefs.getIntPref("uc.agent-sidebar.init-timeout-ms", 30000));
     this.initResult = await this.request(
       "initialize",
       {
@@ -401,7 +425,7 @@ class AcpConnection {
         },
         clientInfo: clientInfo(),
       },
-      30000
+      initTimeout
     );
     return this.initResult;
   }
@@ -439,9 +463,9 @@ class AcpConnection {
     return this.#stderr.join("").trim().split("\n").slice(-lines).join("\n");
   }
 
-  kill() {
+  kill(timeout = 300) {
     if (!this.exited) {
-      this.#proc?.kill();
+      this.#proc?.kill(timeout);
     }
   }
 
@@ -526,11 +550,14 @@ class AcpConnection {
     }
   }
 
-  #exited(code) {
+  async #exited(code) {
     if (this.exited) {
       return;
     }
     this.exited = true;
+    if (this.#stderrDone) {
+      await Promise.race([this.#stderrDone, new Promise(resolve => setTimeout(resolve, 30))]).catch(() => {});
+    }
     for (const { reject, timer } of this.#pending.values()) {
       if (timer) {
         clearTimeout(timer);
@@ -1573,6 +1600,7 @@ function zeniusForm(conv, form, from, toolCallId) {
 }
 
 const CLAUDE_MCP = /^mcp__([A-Za-z0-9_-]*zenius[A-Za-z0-9_-]*)__([a-z_]+)$/;
+const GEMINI_MCP = /^mcp_([A-Za-z0-9_-]*zenius[A-Za-z0-9_-]*)_([a-z_]+)$/;
 
 function objectOr(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -1581,10 +1609,15 @@ function objectOr(value) {
 /**
  * The zenius MCP tool a tool call is, as each adapter names it:
  * claude-agent-acp's mcp__zenius__open with the arguments as rawInput,
- * codex-acp's mcp.zenius.open with { server, tool, arguments }. Null for any
- * other tool.
+ * codex-acp's mcp.zenius.open with { server, tool, arguments }, or Antigravity
+ * ACP's (`agy acp`) mcp_zenius_open by toolName alone when tool.adapter is
+ * "gemini". Null for any other tool.
  */
 export function zeniusCall(tool) {
+  if (tool.adapter === "gemini") {
+    const gemini = GEMINI_MCP.exec(tool.toolName ?? "");
+    return gemini ? { tool: gemini[2], args: objectOr(tool.rawInput) } : null;
+  }
   // claude-agent-acp names the tool in _meta, and titles the call with it too.
   const claude = CLAUDE_MCP.exec(tool.toolName ?? "") ?? CLAUDE_MCP.exec(tool.rawTitle ?? "");
   if (claude) {
@@ -5384,30 +5417,49 @@ export const AgentService = {
         let env = await leanCodexEnv(agent);
         // A Work chat's own process: its zenius server takes the chat's task.
         const task = slot !== this.slotFor(harness, kind) ? this.zeniusTask(conv) : null;
-        if (adapterOf(agent) === "codex") {
+        const adapter = adapterOf(agent);
+        if (adapter === "codex") {
           env = await codexEnvironment(env, kind, await codexUserServers(env), task ?? {});
-        } else if (adapterOf(agent) === "claude") {
+        } else if (adapter === "claude") {
           env = claudeEnvironment(env);
         }
+        const args = adapter === "gemini" ? geminiArguments(agent) : agent.args;
         const conn = new AcpConnection(
           harness,
-          { ...agent, env: agentEnvironment({ env }), workdir: await processFolder(agent) },
+          { ...agent, args, env: agentEnvironment({ env }), workdir: await processFolder(agent) },
           slot
         );
         if (task) {
           conn.ownedBy = conv.uid;
           conn.taskSpace = task.taskSpace;
         }
+        let started = false;
         conn.onNotification = message => this.onNotification(message, conn);
         conn.onRequest = message => this.onRequest(conn, message);
-        conn.onExit = code => this.onExit(conn, code);
+        conn.onExit = code => {
+          if (started) {
+            this.onExit(conn, code);
+          }
+        };
         try {
           await conn.start();
         } catch (e) {
-          conn.kill();
-          const tail = conn.stderrTail(3);
-          throw new Error(`Could not start ${agent.name || harness}: ${e.message}${tail ? `\n${tail}` : ""}`);
+          conn.stopping = true;
+          conn.kill(0);
+          const reason = (e.message || String(e)).replace(/\s*\n+\s*/g, " ").trim();
+          const lastLine = conn.stderrTail(1).replace(/\s+/g, " ").trim();
+          const detail = lastLine && !reason.includes(lastLine) ? ` (${lastLine})` : "";
+          throw new Error(`Could not start ${agent.name || harness}: ${reason}${detail}.`.replace(/\.\.$/, "."));
         }
+        if (adapter === "gemini") {
+          const unsupported = checkGeminiServer(conn.initResult?.agentInfo);
+          if (unsupported) {
+            conn.stopping = true;
+            conn.kill(0);
+            throw new Error(unsupported);
+          }
+        }
+        started = true;
         this.conns.set(slot, conn);
         this.startSweeper();
         debug("agent started", slot, conn.initResult?.agentInfo);
@@ -5568,6 +5620,13 @@ export const AgentService = {
     conv.lineage.add(sessionId);
     this.remember(conv);
     this.bySession.set(sessionId, conv);
+    if (adapterOf(this.config?.agents?.[conv.harness]) === "gemini") {
+      const modeOpt = (conv.configOptions ?? []).find(o => o.id === "mode");
+      if (modeOpt && modeOpt.currentValue !== "default") {
+        await conn.request("session/set_config_option", { sessionId, configId: "mode", value: "default" }, 10000);
+        modeOpt.currentValue = "default";
+      }
+    }
     await this.applyPreferredOptions(conv);
     conv.emit({ type: "session" });
     this.limitOpenSessions(conv);
@@ -6148,6 +6207,9 @@ export const AgentService = {
     if (adapter === "codex" || (!adapter && /\b(codex|gpt)\b/i.test(name))) {
       return "GPT";
     }
+    if (adapter === "gemini" || (!adapter && /\b(gemini|antigravity)\b/i.test(name))) {
+      return "Gemini";
+    }
     return name;
   },
 
@@ -6491,13 +6553,23 @@ export const AgentService = {
         conv.current.state = "done";
         conv.touch(conv.current);
       }
-      let text = e.message || String(e);
-      if (/log ?in|auth|unauthori[sz]ed/i.test(text)) {
-        text += `\nLog in to ${conv.harness === "claude" ? "Claude Code (claude /login)" : "Codex (codex login)"} in Terminal, then ask again.`;
-      } else if (/agent stopped|not running/.test(text) && this.lastExit && !conv.scope) {
+      let text = (e.message || String(e)).replace(/\s*\n+\s*/g, " ").trim();
+      if (/log ?in|auth|unauthori[sz]ed|signed[- ]out/i.test(text)) {
+        const active = conn ?? conv.conn ?? this.conns.get(this.slotFor(conv.harness, conv.kind, conv));
+        if (active) {
+          this.stop(active);
+        }
+        const loginCmd =
+          conv.harness === "claude"
+            ? "Claude Code (claude /login)"
+            : conv.harness === "gemini" || adapterOf(this.config?.agents?.[conv.harness]) === "gemini"
+              ? "Gemini (agy)"
+              : "Codex (codex login)";
+        text = `${text.replace(/[.!?]+$/, "")}. Log in to ${loginCmd} in Terminal, then ask again.`;
+      } else if (/agent stopped|not running/.test(text) && !text.startsWith("Could not start ") && this.lastExit && !conv.scope) {
         // The user's own agent's last exit: never in a self-check window's
         // task, whose agent is the scope's, and whose window takes shots.
-        text += `\n${this.lastExit}`;
+        text = `${text.replace(/[.]+$/, "")} (${this.lastExit.replace(/\s*\n+\s*/g, " ").trim()})`;
       }
       remoteFailed(conv, e.message || String(e));
       conv.push({ role: "error", text });
@@ -7225,6 +7297,7 @@ export const AgentService = {
           rawTitle: update.title || "",
           kind: update.kind || "other",
           status: update.status || "pending",
+          adapter: adapterOf(this.config?.agents?.[conv.harness]),
           toolName: update._meta?.claudeCode?.toolName ?? update.name ?? null,
           rawInput: update.rawInput ?? null,
           result: "",
@@ -7321,6 +7394,21 @@ export const AgentService = {
       // Once per call: its later updates change nothing here.
       tool.linkTried = true;
       this.linkZen(conv, this.startedRecord(tool, said));
+    } else if (!tool.linkTried && !conv.zen && tool.adapter === "gemini" && tool.zen === "open" && tool.status === "completed") {
+      // Antigravity ACP (`agy acp`) omits MCP result text from tool_call_update:
+      // link the task zenius's server tagged with conv.uid during this open call.
+      const service = this.zenius();
+      if (service && Number.isFinite(tool.seenAt)) {
+        const from = tool.seenAt - OPEN_SLACK_MS;
+        const to = Date.now() + OPEN_SLACK_MS;
+        const fits = service.spaces
+          .records()
+          .filter(rec => rec.kind === "task" && rec.createdBy === "agent" && !rec.gone && rec.createdAt >= from && rec.createdAt <= to && rec.source?.sidebar === conv.uid);
+        if (fits.length === 1) {
+          tool.linkTried = true;
+          this.linkZen(conv, fits[0]);
+        }
+      }
     }
     // The runtime's script step may have begun first (onScriptStep).
     if (tool.zen === "script" && scriptCallWaiting(conv) === tool) {

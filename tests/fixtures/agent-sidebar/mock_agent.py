@@ -186,6 +186,7 @@ import uuid
 
 LOG = sys.argv[1]
 CLAUDE = "--claude" in sys.argv
+GEMINI = "--gemini" in sys.argv
 UUID = "--uuid" in sys.argv
 STEER = "--no-steer" not in sys.argv
 
@@ -198,8 +199,14 @@ SLOW_START = seconds("--slow-start")
 SLOW_SESSION = seconds("--slow-session")
 SLOW_CONFIG = seconds("--slow-config")
 SLOW_FORK = seconds("--slow-fork")
-EFFORT = "effort" if CLAUDE else "reasoning_effort"
-MODELS = [("opus", "Opus"), ("sonnet", "Sonnet")] if CLAUDE else [("mock-model", "Mock Model"), ("mock-fast", "Mock Fast")]
+EFFORT = "effort" if CLAUDE else "thought_level" if GEMINI else "reasoning_effort"
+MODELS = (
+    [("opus", "Opus"), ("sonnet", "Sonnet")]
+    if CLAUDE
+    else [("gemini-4-pro", "Gemini 4 Pro"), ("gemini-4-flash", "Gemini 4 Flash")]
+    if GEMINI
+    else [("mock-model", "Mock Model"), ("mock-fast", "Mock Fast")]
+)
 # A test's own list, as [[value, name, description?], ...] (the model picker's
 # generations; claude-agent-acp names its "default" model in the description).
 if os.environ.get("MOCK_MODELS"):
@@ -281,9 +288,10 @@ def log(message):
 
 def options(session):
     state = sessions[session]
+    mode = state.get("mode", "auto" if GEMINI else "default")
     return [
-        {"id": "mode", "name": "Mode", "type": "select", "currentValue": "default",
-         "options": [{"value": "default", "name": "Default"}]},
+        {"id": "mode", "name": "Mode", "type": "select", "currentValue": mode,
+         "options": [{"value": "default", "name": "Default"}] + ([{"value": "auto", "name": "Auto"}] if GEMINI else [])},
         {"id": "model", "name": "Model", "type": "select", "currentValue": state["model"],
          "options": [{"value": m[0], "name": m[1], **({"description": m[2]} if len(m) > 2 else {})} for m in MODELS]},
         {"id": EFFORT, "name": "Effort", "type": "select", "currentValue": state["effort"],
@@ -1080,15 +1088,21 @@ for line in sys.stdin:
                 session_caps = {"systemPrompt": {"mode": {"override": {}}}, "close": {}, **({"fork": {}} if UUID else {})}
             else:
                 session_caps = {"systemPrompt": {}, "close": {}, "resume": {}, "fork": {}}
+            agent_info = (
+                {"name": "Antigravity ACP Server", "version": os.environ.get("MOCK_GEMINI_VERSION", "1.5.16")}
+                if GEMINI
+                else {"name": "mock-claude" if CLAUDE else "mock-codex", "version": "0"}
+            )
             send({"jsonrpc": "2.0", "id": message["id"], "result": {
                 "protocolVersion": 1,
                 "agentCapabilities": {
                     "loadSession": not CLAUDE,
                     "promptCapabilities": {"embeddedContext": True, "image": True},
                     "sessionCapabilities": session_caps,
+                    **({"_meta": {"antigravity": {"systemPrompt": {"append": True}}}} if GEMINI else {}),
                 },
                 "authMethods": [],
-                "agentInfo": {"name": "mock-claude" if CLAUDE else "mock-codex", "version": "0"},
+                "agentInfo": agent_info,
                 **({"_meta": {"steering": {"supported": True}}} if STEER else {}),
             }})
         elif method == "session/new":
@@ -1097,8 +1111,8 @@ for line in sys.stdin:
                 send({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32602, "message": "systemPrompt: only override is supported"}})
                 continue
             # Unique across restarts, as real session ids are.
-            session = str(uuid.uuid4()) if UUID else f"{'c' if CLAUDE else 's'}{os.getpid()}-{len(sessions) + 1}"
-            sessions[session] = {"model": MODELS[0][0], "effort": "xhigh" if CLAUDE else "low"}
+            session = str(uuid.uuid4()) if UUID else f"{'c' if CLAUDE else 'g' if GEMINI else 's'}{os.getpid()}-{len(sessions) + 1}"
+            sessions[session] = {"model": MODELS[0][0], "effort": "xhigh" if CLAUDE else "low", **({"mode": "auto"} if GEMINI else {})}
             zenius_specs[session] = zenius_spec(message["params"])
             with history_lock:
                 histories[session] = []
@@ -1129,7 +1143,8 @@ for line in sys.stdin:
                 send({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32602, "message": f"Invalid value for config option model: {params['value']}"}})
                 continue
             state = sessions[params["sessionId"]]
-            state["model" if params["configId"] == "model" else "effort"] = params["value"]
+            key = "model" if params["configId"] == "model" else "mode" if params["configId"] == "mode" else "effort"
+            state[key] = params["value"]
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"configOptions": options(params["sessionId"])}})
         elif method == "session/prompt":
             threading.Thread(target=prompt, args=(message,), daemon=True).start()

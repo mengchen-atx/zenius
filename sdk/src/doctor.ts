@@ -482,7 +482,8 @@ type SidebarBuiltin = {
   error?: unknown;
 };
 
-const BUILTIN_AGENTS = { claude: "Claude Code", codex: "Codex" } as const;
+const BUILTIN_AGENTS = { claude: "Claude Code", codex: "Codex", gemini: "Gemini" } as const;
+const BUILTIN_CLIS = { claude: "claude", codex: "codex", gemini: "agy" } as const;
 
 /** The built-in agents the sidebar can run, by their ids, in BUILTIN_AGENTS' order. */
 function builtinAgents(builtin: SidebarBuiltin | undefined): (keyof typeof BUILTIN_AGENTS)[] {
@@ -496,14 +497,15 @@ function builtinLines(builtin: SidebarBuiltin, configPath: string | undefined): 
   const folder = text(builtin.folder) ?? "its adapters' folder";
   const runs = builtinAgents(builtin);
   const named = runs.map((id) => `${BUILTIN_AGENTS[id]}${text(builtin.clis?.[id]) ? ` (${text(builtin.clis?.[id])})` : ""}`);
+  const via = runs.some((id) => id !== "gemini") ? `, through the adapters in ${folder}` : "";
   const lines = [
-    `With no config file${configPath ? ` at ${configPath}` : ""}, the sidebar runs ${named.join(" and ")}, through the adapters in ${folder}.`,
+    `With no config file${configPath ? ` at ${configPath}` : ""}, the sidebar runs ${listed(named)}${via}.`,
   ];
   for (const id of Object.keys(BUILTIN_AGENTS) as (keyof typeof BUILTIN_AGENTS)[]) {
     if (runs.includes(id)) continue;
     const cli = text(builtin.clis?.[id]);
-    if (!cli) lines.push(`It doesn't offer ${BUILTIN_AGENTS[id]}, which isn't installed (no ${id} command found).`);
-    else if (builtin.adapters?.[id] === false) {
+    if (!cli) lines.push(`It doesn't offer ${BUILTIN_AGENTS[id]}, which isn't installed (no ${BUILTIN_CLIS[id]} command found).`);
+    else if (id !== "gemini" && builtin.adapters?.[id] === false) {
       lines.push(`It doesn't offer ${BUILTIN_AGENTS[id]} (${cli}): its adapter isn't in ${folder}. Running zenius's installer again puts it there.`);
     }
   }
@@ -608,10 +610,13 @@ function sidebarCheck(o: Resolved, profileDir: string | undefined, live: Live, i
   const noAgents =
     status?.config === "none" || status?.config === "missing" || (status?.config === "builtin" && !builtinAgents(status.builtin).includes("codex"));
   const codexOff = profilePref(profileDir, "zenius.agentSidebar.allowCodex") === "false";
+  const geminiOff =
+    !(status?.config === "none" || status?.config === "missing") && profilePref(profileDir, "zenius.agentSidebar.allowGemini") === "false";
   const codex = noAgents ? "" : codexOff ? "; Codex is off (zenius.agentSidebar.allowCodex = false)" : "; Codex can run, within the limits below";
+  const gemini = geminiOff ? "; Gemini is off (zenius.agentSidebar.allowGemini = false)" : "";
   const codexLines = noAgents || codexOff ? [] : CODEX_LIMITS;
-  if (problems.length > 0) return warn(entry, [...problems, ...notes, ...codexLines], `${plural(problems.length, "problem")}${codex}`);
-  entry.summary = `zenius's on disk; ${running}${codex}`;
+  if (problems.length > 0) return warn(entry, [...problems, ...notes, ...codexLines], `${plural(problems.length, "problem")}${codex}${gemini}`);
+  entry.summary = `zenius's on disk; ${running}${codex}${gemini}`;
   entry.details.push(...notes, ...codexLines);
   return entry;
 }

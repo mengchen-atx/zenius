@@ -1488,7 +1488,7 @@ const picking = { family: null, active: null, flyFor: null, flyActive: null, hov
  * Claude first, then GPT; other agents after, in
  * config.json's order. */
 function families() {
-  const rank = f => ["Claude", "GPT"].indexOf(f.name) >>> 0;
+  const rank = f => ["Claude", "GPT", "Gemini"].indexOf(f.name) >>> 0;
   const list = harnesses
     .filter(h => h.id === conv?.harness || availability(h.id).ok)
     .map(h => ({ harness: h.id, agent: h.name, name: AgentService.familyOf(h.id) }))

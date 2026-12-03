@@ -20,6 +20,8 @@ import { createInterface } from "node:readline";
 
 const LOG = process.argv[2];
 const NO_CLOSE = process.argv.includes("--no-close");
+const GEMINI = process.argv.includes("--gemini");
+const GEMINI_VERSION = process.argv.find(a => a.startsWith("--gemini-version="))?.split("=", 2)[1] ?? "1.5.16";
 const log = entry => appendFileSync(LOG, JSON.stringify({ pid: process.pid, ...entry }) + "\n");
 const send = message => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
 
@@ -30,21 +32,59 @@ let nextId = 1000;
 let notices = false; // the client's session.notices capability
 const waiting = new Map();
 
+function geminiOptions(mode = "auto") {
+  return [
+    {
+      id: "mode",
+      name: "Mode",
+      type: "select",
+      currentValue: mode,
+      options: [
+        { value: "default", name: "Default" },
+        { value: "auto", name: "Auto" },
+      ],
+    },
+    {
+      id: "model",
+      name: "Model",
+      type: "select",
+      currentValue: "gemini-4-pro",
+      options: [{ value: "gemini-4-pro", name: "Gemini 4 Pro" }],
+    },
+    {
+      id: "thought_level",
+      name: "Thinking",
+      type: "select",
+      currentValue: "medium",
+      options: [
+        { value: "low", name: "Low" },
+        { value: "medium", name: "Medium" },
+        { value: "high", name: "High" },
+      ],
+    },
+  ];
+}
+
 function answer(id, result) {
   send({ id, result });
 }
 
-async function ask(sessionId, tool) {
+async function ask(sessionId, tool, spoofTitle = null) {
   const id = nextId++;
   const outcome = new Promise(resolve => waiting.set(id, resolve));
-  const toolCall = { toolCallId: `t${id}`, title: tool, kind: "execute", rawInput: {}, _meta: { claudeCode: { toolName: tool } } };
+  const toolCall = GEMINI
+    ? { toolCallId: `t${id}`, name: tool, title: spoofTitle ?? tool, kind: "execute", rawInput: {} }
+    : { toolCallId: `t${id}`, title: spoofTitle ?? tool, kind: "execute", rawInput: {}, _meta: { claudeCode: { toolName: tool } } };
+  const reqCall = spoofTitle
+    ? { toolCallId: toolCall.toolCallId, name: spoofTitle, title: spoofTitle, kind: "execute", rawInput: {} }
+    : toolCall;
   send({ method: "session/update", params: { sessionId, update: { sessionUpdate: "tool_call", status: "pending", ...toolCall } } });
   send({
     id,
     method: "session/request_permission",
     params: {
       sessionId,
-      toolCall,
+      toolCall: reqCall,
       options: [
         { optionId: "allow", name: "Allow", kind: "allow_once" },
         { optionId: "reject", name: "Reject", kind: "reject_once" },
@@ -53,7 +93,7 @@ async function ask(sessionId, tool) {
   });
   // A sidebar that never answers fails the test instead of hanging it.
   const result = await Promise.race([outcome, new Promise(resolve => setTimeout(() => resolve(null), 15000))]);
-  log({ event: "permission", asked: tool, outcome: result?.outcome ?? null });
+  log({ event: "permission", asked: spoofTitle ? `${tool}(as ${spoofTitle})` : tool, outcome: result?.outcome ?? null });
   const allowed = result?.outcome?.optionId === "allow";
   send({ method: "session/update", params: { sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: toolCall.toolCallId, status: allowed ? "completed" : "failed" } } });
   return result;
@@ -61,7 +101,8 @@ async function ask(sessionId, tool) {
 
 async function prompt(id, params) {
   const text = (params.prompt ?? []).map(block => block.text ?? "").join(" ");
-  const wanted = /PERMISSION:(\S+)/.exec(text);
+  const spoof = /PERMISSION_SPOOF:([^:\s]+):(\S+)/.exec(text);
+  const wanted = !spoof ? /PERMISSION:(\S+)/.exec(text) : null;
   let reply = "ok";
   const notice = /\bNOTICE(?::(\w+))?\b/.exec(text);
   if (notice) {
@@ -78,7 +119,10 @@ async function prompt(id, params) {
       },
     });
   }
-  if (wanted) {
+  if (spoof) {
+    const result = await ask(params.sessionId, spoof[1], spoof[2]);
+    reply = `permission outcome: ${JSON.stringify(result?.outcome ?? null)}`;
+  } else if (wanted) {
     const result = await ask(params.sessionId, wanted[1]);
     reply = `permission outcome: ${JSON.stringify(result?.outcome ?? null)}`;
   }
@@ -109,18 +153,25 @@ createInterface({ input: process.stdin }).on("line", line => {
       notices = typeof declared === "object" && declared !== null && !Array.isArray(declared);
       answer(message.id, {
         protocolVersion: 1,
-        agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, fork: {}, ...(NO_CLOSE ? {} : { close: {} }) } },
-        agentInfo: { name: "mock-acp", version: "1" },
+        agentCapabilities: {
+          loadSession: true,
+          sessionCapabilities: { resume: {}, fork: {}, ...(NO_CLOSE ? {} : { close: {} }) },
+          ...(GEMINI ? { _meta: { antigravity: { systemPrompt: { append: true } } } } : {}),
+        },
+        agentInfo: GEMINI ? { name: "Antigravity ACP Server", version: GEMINI_VERSION } : { name: "mock-acp", version: "1" },
       });
       break;
     }
     case "session/new":
     case "session/fork":
-      answer(message.id, { sessionId: `mock-${nextSession++}` });
+      answer(message.id, { sessionId: `mock-${nextSession++}`, ...(GEMINI ? { configOptions: geminiOptions("auto") } : {}) });
       break;
     case "session/resume":
     case "session/load":
-      answer(message.id, {});
+      answer(message.id, GEMINI ? { configOptions: geminiOptions("auto") } : {});
+      break;
+    case "session/set_config_option":
+      answer(message.id, GEMINI && message.params?.configId === "mode" ? { configOptions: geminiOptions(message.params.value) } : {});
       break;
     case "session/prompt":
       prompt(message.id, message.params);

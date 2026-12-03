@@ -48,14 +48,27 @@
  * to false in about:config turns Codex off, and AgentService.harnessAvailable
  * greys it out.
  *
- * zenius writes nothing into ~/.claude or ~/.codex, and the agent can't write
- * there. The CLIs keep their own state, and the user's sign-in, in their
- * usual homes.
+ * Gemini (Antigravity's `agy acp`, pinned to Antigravity ACP Server 1.5+ in
+ * 1.x; checkGeminiServer fails closed on any other server or major/minor
+ * version) runs with enforced CLI flags (`geminiArguments`): `--sandbox` for
+ * OS terminal sandboxing, `--include-default-customizations=false` so the
+ * user's `~/.gemini` skills, rules, plugins, hooks and MCP servers never
+ * widen the session, and `--disable-telemetry`, stripping any widening flags
+ * (`--dangerously-skip-permissions`, `--add-dir`, `--ide-mcp-port`) from
+ * config.json. Each session opens in `gemini/chat/` or `gemini/work/` with
+ * ACP's `mode` locked to `"default"` so every shell or file-write tool asks
+ * for permission via `session/request_permission`, which `AgentService.onRequest`
+ * refuses unseen except for tracked `zenius` MCP calls (`mcp_zenius_*` by
+ * `tool.toolName` alone) in Work. On by default (`zenius.agentSidebar.allowGemini`).
+ *
+ * zenius writes nothing into ~/.claude, ~/.codex or ~/.gemini, and the agent
+ * can't write there. The CLIs keep their own state, and the user's sign-in, in
+ * their usual homes.
  *
  * The workspace is <profile>/agent-sidebar-workspace/<adapter>/<kind>/. It is
- * never under $TMPDIR, Claude Code's and Codex's folders are kept apart, and
- * so are Chat and Work. Before each session, zenius rewrites the folder and
- * removes anything else in it.
+ * never under $TMPDIR, Claude Code's, Codex's and Gemini's folders are kept
+ * apart, and so are Chat and Work. Before each session, zenius rewrites the
+ * folder and removes anything else in it.
  */
 
 import { FileUtils } from "resource://gre/modules/FileUtils.sys.mjs";
@@ -69,10 +82,65 @@ const PREF_CLI = "uc.agent-sidebar.zenius-cli";
 // so that about:config lists it, where the user can turn it off; their false
 // stays theirs, in prefs.js.
 const PREF_CODEX = "zenius.agentSidebar.allowCodex";
+const PREF_GEMINI = "zenius.agentSidebar.allowGemini";
 try {
   Services.prefs.getDefaultBranch("").setBoolPref(PREF_CODEX, true);
+  Services.prefs.getDefaultBranch("").setBoolPref(PREF_GEMINI, true);
 } catch (e) {
-  console.error("[agent-sidebar] couldn't set Codex's default", e);
+  console.error("[agent-sidebar] couldn't set agent defaults", e);
+}
+
+export const SUPPORTED_GEMINI_SERVER = "Antigravity ACP Server";
+export const SUPPORTED_GEMINI_MAJOR = 1;
+export const MIN_GEMINI_MINOR = 5;
+
+/**
+ * Check `initialize`'s agentInfo for a Gemini (`agy acp`) process. Fails
+ * closed when the server name or version is outside the tested 1.5+ 1.x range,
+ * so a CLI update that changes ACP tool or permission semantics cannot bypass
+ * the sidebar's limits.
+ *
+ * @param {{name?: string, version?: string}|null|undefined} info
+ * @returns {string|null}  null when supported, else a one-line refusal reason
+ */
+export function checkGeminiServer(info) {
+  const name = typeof info?.name === "string" ? info.name.trim() : "";
+  const version = typeof info?.version === "string" ? info.version.trim() : "";
+  const m = /^(\d+)\.(\d+)(?:\.\d+)?(?:[-+].*)?$/.exec(version);
+  if (name === SUPPORTED_GEMINI_SERVER && m) {
+    const major = Number(m[1]);
+    const minor = Number(m[2]);
+    if (major === SUPPORTED_GEMINI_MAJOR && minor >= MIN_GEMINI_MINOR) {
+      return null;
+    }
+  }
+  const shown = [name || "unknown server", version].filter(Boolean).join(" ");
+  return `Unsupported Gemini ACP server (${shown}); zenius supports ${SUPPORTED_GEMINI_SERVER} ${SUPPORTED_GEMINI_MAJOR}.${MIN_GEMINI_MINOR}+.`;
+}
+
+/**
+ * The arguments a Gemini (`agy acp`) process runs with, over whatever
+ * config.json's `args` holds: OS sandbox on, user customizations (~/.gemini's
+ * skills, hooks, plugins and MCP servers) off, telemetry off, and every flag
+ * that could widen access (--dangerously-skip-permissions, --add-dir, --agent,
+ * --ide-mcp-port) stripped. When `args` runs a test wrapper script (such as
+ * mock-acp.mjs ending in `--gemini`), the prefix before `acp` / `--gemini` is
+ * kept and the enforced flags follow.
+ *
+ * @param {object|string[]} [agentOrArgs]
+ * @returns {string[]}
+ */
+export function geminiArguments(agentOrArgs = []) {
+  const isAgent = agentOrArgs && typeof agentOrArgs === "object" && !Array.isArray(agentOrArgs);
+  const rawArgs = isAgent ? agentOrArgs.args : agentOrArgs;
+  const list = Array.isArray(rawArgs) ? rawArgs.map(String) : [];
+  const enforced = ["--sandbox", "--include-default-customizations=false", "--disable-telemetry"];
+  const isNodeWrapper = isAgent ? /(^|\/)node(\d+)?$/.test(agentOrArgs.command ?? "") : true;
+  const mockIdx = isNodeWrapper ? list.indexOf("--gemini") : -1;
+  if (mockIdx >= 0) {
+    return [...list.slice(0, mockIdx + 1), "acp", ...enforced];
+  }
+  return ["acp", ...enforced];
 }
 // Test-only (doctor lists it): the fixtures' mock agent.
 const PREF_OTHER = "zenius.agentSidebar.allowUnknownAgents";
@@ -305,6 +373,9 @@ export function adapterOf(agent) {
   if (/codex-acp/.test(line) || agent?.env?.CODEX_PATH) {
     return "codex";
   }
+  if ((/(^|\/)agy(\s|$)/.test(line) && /(^|\s)acp(\s|$)/.test(line)) || /(^|\s)--gemini(\s|$)/.test(line)) {
+    return "gemini";
+  }
   return null;
 }
 
@@ -332,6 +403,10 @@ export function availability(agent) {
       return Services.prefs.getBoolPref(PREF_CODEX, true)
         ? { ok: true, reason: "" }
         : { ok: false, reason: "turned off in about:config (zenius.agentSidebar.allowCodex = false)" };
+    case "gemini":
+      return Services.prefs.getBoolPref(PREF_GEMINI, true)
+        ? { ok: true, reason: "" }
+        : { ok: false, reason: "turned off in about:config (zenius.agentSidebar.allowGemini = false)" };
   }
   return Services.prefs.getBoolPref(PREF_OTHER, false)
     ? { ok: true, reason: "" }
@@ -521,6 +596,10 @@ export async function prepareWorkspace(agent, kind, base) {
     await onlyThese(settings, ["settings.json"]);
     const json = JSON.stringify(settingsFor(agent, kind, base), null, 2) + "\n";
     await freshFile(PathUtils.join(settings, "settings.json"), json);
+  } else if (adapter === "gemini") {
+    await onlyThese(dir, ["GEMINI.md", "AGENTS.md"]);
+    await freshFile(PathUtils.join(dir, "GEMINI.md"), text);
+    await freshFile(PathUtils.join(dir, "AGENTS.md"), text);
   } else {
     await onlyThese(dir, ["AGENTS.md"]);
     await freshFile(PathUtils.join(dir, "AGENTS.md"), text);
@@ -667,7 +746,8 @@ function withTask(env, { taskSpace = null, sidebarTask = null } = {}) {
 export async function sessionLimits(agent, kind, base, task = {}) {
   kind = kindOf(kind);
   const cwd = await prepareWorkspace(agent, kind, base);
-  if (adapterOf(agent) !== "claude") {
+  const adapter = adapterOf(agent);
+  if (adapter !== "claude" && adapter !== "gemini") {
     // Codex's zenius server is in its process's CODEX_CONFIG
     // (codexEnvironment), which each Work chat has to itself; other agents
     // get no server from zenius.
@@ -692,6 +772,9 @@ export async function sessionLimits(agent, kind, base, task = {}) {
         env: Object.entries(server.env).map(([name, value]) => ({ name, value })),
       },
     ];
+  }
+  if (adapter === "gemini") {
+    return { cwd, mcpServers, meta: null };
   }
   const own = agent.sessionMeta?.claudeCode?.options ?? {};
   const web = CLAUDE_WEB_TOOLS[kind];

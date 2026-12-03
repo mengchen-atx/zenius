@@ -25,6 +25,8 @@ const PREF_ROOT = "uc.agent-sidebar.builtin-root";
 /** Test-only: the folders to look in for the CLIs, ":"-separated, instead of the usual ones. */
 const PREF_SEARCH = "uc.agent-sidebar.builtin-search";
 
+export const GEMINI_ACP_ARGS = ["acp", "--sandbox", "--include-default-customizations=false", "--disable-telemetry"];
+
 const AGENTS = [
   {
     id: "claude",
@@ -40,17 +42,24 @@ const AGENTS = [
     variable: "CODEX_PATH",
     adapter: ["node_modules", "@agentclientprotocol", "codex-acp", "dist", "index.js"],
   },
+  {
+    id: "gemini",
+    name: "Gemini",
+    cli: "agy",
+    directArgs: GEMINI_ACP_ARGS,
+  },
 ];
 
 /**
  * Each vendor's install command, the first its own docs give, for the line
- * that says no agent can run. Both installers put the CLI in ~/.local/bin,
- * searchFolders' first folder (Codex's in $CODEX_INSTALL_DIR if that's
- * set), and neither needs npm. Codex's is `| sh`, as its docs have it.
+ * that says no agent can run. All three installers put the CLI in
+ * ~/.local/bin, searchFolders' first folder (Codex's in $CODEX_INSTALL_DIR if
+ * that's set), and none needs npm. Codex's is `| sh`, as its docs have it.
  */
 export const INSTALL_COMMANDS = {
   claude: "curl -fsSL https://claude.ai/install.sh | bash",
   codex: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+  gemini: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
 };
 
 /**
@@ -170,6 +179,19 @@ export async function builtinAgents() {
   const found = {};
   for (const spec of AGENTS) {
     const cli = await findCommand(spec.cli, folders);
+    if (spec.directArgs) {
+      found[spec.id] = { cli, adapter: "builtin" };
+      if (cli) {
+        const path = [folder, hasNode ? realFolder(node) : null, PathUtils.parent(cli), ...SYSTEM_PATH].filter(Boolean);
+        agents[spec.id] = {
+          name: spec.name,
+          command: cli,
+          args: [...spec.directArgs],
+          env: { PATH: [...new Set(path)].join(":") },
+        };
+      }
+      continue;
+    }
     const adapter = PathUtils.join(folder, ...spec.adapter);
     const hasAdapter = await IOUtils.exists(adapter).catch(() => false);
     found[spec.id] = { cli, adapter: hasAdapter ? adapter : null };
@@ -189,9 +211,10 @@ export async function builtinAgents() {
   }
   // What the user can do about each missing piece: the CLI, then zenius's
   // own install.
-  const withCli = AGENTS.filter(spec => found[spec.id].cli);
+  const nodeSpecs = AGENTS.filter(spec => !spec.directArgs);
+  const withCli = nodeSpecs.filter(spec => found[spec.id].cli);
   let installer = null;
-  if (!Object.values(found).some(f => f.adapter)) {
+  if (!nodeSpecs.some(spec => found[spec.id].adapter)) {
     installer = `run zenius's installer again, for its agent adapters in ${tilde(folder)}`;
   } else if (!hasNode) {
     installer = `run zenius's installer again, since its link to Node (${tilde(node)}) is missing or broken`;
@@ -199,12 +222,14 @@ export async function builtinAgents() {
     // A CLI, and adapters, but not that CLI's.
     installer = `run zenius's installer again, for the adapter of ${withCli.map(spec => spec.name).join(" and ")} in ${tilde(folder)}`;
   }
-  const signIn = `run ${CLI_NAMES.join(" or ")} there to sign in`;
+  const listOr = items => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`);
+  const signIn = `run ${listOr(CLI_NAMES)} there to sign in`;
   // Only the CLI: the sidebar looks again (AgentService.refreshAgents), so
   // the user needn't restart Zen, which zenius never asks.
   const noRestart = !withCli.length && !installer ? " The sidebar finds it without a restart." : "";
   const capital = text => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
-  const parts = [!withCli.length && `install Claude Code (${INSTALL_COMMANDS.claude}) or Codex (${INSTALL_COMMANDS.codex}) in Terminal, then ${signIn}`, installer].filter(Boolean);
+  const installList = listOr(AGENTS.map(spec => `${spec.name} (${INSTALL_COMMANDS[spec.id]})`));
+  const parts = [!withCli.length && `install ${installList} in Terminal, then ${signIn}`, installer].filter(Boolean);
   const missing = `No agent found. ${capital(parts.join("; "))}.${noRestart}`;
   const lines = withCli.length
     ? [{ text: missing }]
