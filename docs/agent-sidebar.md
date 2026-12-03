@@ -6,6 +6,38 @@ tests go by: the names below stay stable, and a change to one changes its
 tests in the same commit.
 
 - **Chat**: one conversation per tab, about its page (the sidebar as it was).
+  - **PDF images** (`#pdf-vision`, `uc.agent-sidebar.pdf-vision`, off by
+    default): by default, a PDF in Firefox's viewer or attached in the
+    composer is read into plain text through `pdf.js`, which keeps token use
+    low and works with agents that don't take images. Turning **PDF images**
+    on in `#bar-start` renders pages as JPEG images alongside the extracted
+    text (or alone on a scanned PDF with no text layer), so the model can
+    read figures, charts, tables, equations and scans, at the cost of extra
+    image tokens:
+    - Per send, work is bounded to at most **4 pages** (`MAX_PDF_IMAGE_PAGES`:
+      for an open PDF viewer tab, `[page - 1, page, page + 1, page + 2]`
+      within `1..numPages`; for an attached PDF, pages `1..4`), scaled to at
+      most **1400 px** on the longer side (`MAX_PDF_IMAGE_EDGE`), at most
+      **900 KB** per image (`MAX_PDF_IMAGE_BYTES`) and **3 MB** across the
+      send (`MAX_PDF_TOTAL_BYTES`).
+    - Each conversation remembers which page numbers of an open PDF URL it
+      already sent (`conv.sentPdfImages`): asking a follow-up question on the
+      same PDF neither renders nor sends an already-sent page again, and
+      scrolling to new pages renders and sends only the new ones.
+    - Only Firefox's own PDF viewer (`kind === "pdf"` and
+      `document.contentType === "application/pdf"`) is ever rendered as PDF
+      pages; a web page that defines `window.PDFViewerApplication` goes as
+      its visible HTML text alone.
+    - When the chosen agent doesn't advertise `promptCapabilities.image`, or
+      a page fails to render, the sidebar sends the PDF's text alone with one
+      note in the chat; when the PDF has no text either (such as a scan), it
+      says so in the chat before anything is sent.
+    - Rendered page images and PDF thumbnails stay in memory for the turn
+      alone and are never written to `agent-sidebar-chats.json` or
+      `agent-sidebar-tasks.json`. The question's `.meta` line stays one
+      phrase (`PDF “Title” attached, page 1 as an image`, `PDF “Title”
+      attached, truncated, pages 1–4 as images`, `PDF “Title” updated, pages
+      5–6 as images`).
 - **Work**: a chat bound to a task instead of a tab, so it stays while the
   user switches tabs. The address bar's '>' row and '+ New task' start one.
   The agent works in a zenius task of its own, in the Agents space; the chat
@@ -735,7 +767,7 @@ The panel (`panel.html`, its own document, so bare ids):
 | `#handback`: `#handback-text`, `#handback-keep` | Over the box while the user holds the task by Take over: whether a send gives it back, and Keep control (`aria-pressed`); `#input` is described by the text |
 | `#box`: `#input`, `#bar` | The question box: the text, and its bottom row |
 | `#bar` > `#bar-start`, `#bar-end` | The row's two groups: `#attach` and `#switch`; then `#pickers`, `#stop` and `#send`. One row when both fit at their natural widths; otherwise `#bar-end` wraps whole to a second row, at the right, under `#bar-start`, and shrinks the pickers (an ellipsis) rather than run past `#box`. Nothing is hidden. In a box under 170 px the first group tightens, so it keeps one row with the count |
-| `#attach`, `#switch` > `#to-chat`, `#to-work` | '+' and the switch; the shown mode's button has `aria-pressed="true"` |
+| `#attach`, `#switch` > `#to-chat`, `#to-work`, `#pdf-vision` | '+', the switch (the shown mode's button has `aria-pressed="true"`), and `PDF images` (`aria-pressed="true"\|"false"`, `uc.agent-sidebar.pdf-vision`; shown when viewing a PDF in Chat, when a PDF is staged in `#attachments`, or while `PDF images` is turned on) |
 | `#needs` | Inside `#to-work`: the tasks that need the user, hidden at 0; its orange is `var(--needs-color)` |
 | `#pickers` > `#pick` > `#pick-model`, `#pick-effort` | The chat's model and its effort ("Opus 5.5 Low", the effort in gray), one button (`aria-expanded` while the picker is open). It opens `#picker`, while the agent answers too: a pick then, of a model or an effort, shows here and is saved at once, with no note, and the running turn keeps its model, as a steer into it does. The session gets the pick when the turn ends, however it ends, before anything queued goes out, so the next answer runs with it (`AgentService.pickModel`, `modelToSession`; claude-agent-acp 0.107.0 would switch the running turn's model, codex-acp 2.6.0 keeps it for its next turn). One the agent refuses then says "Could not change the model", and the label goes back to the session's. There is no `#harness` |
 | `#picker` > `#pick-search`, `#pick-fam`, `#pick-list` | The model picker, an opaque card over the chat that opens upward from the composer. `#pick-search` (role `combobox`) keeps the focus and filters the open family; its `aria-activedescendant` is the active row or effort. `#pick-fam` (role `tablist`) has a `button[role=tab][data-harness]` per family: Claude (Claude Code's models), then GPT (Codex's), then other agents by name. It holds every agent that may run here (`AgentService.harnessAvailable(id)`) and the chat's own. It's hidden while only one family is left, as when the user sets `zenius.agentSidebar.allowCodex` to false. A task keeps its agent, so there the other families are disabled. So they are while the agent answers: another family's model starts a new chat, which would take the answer with it, so its tab says it waits for the answer to end |

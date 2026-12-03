@@ -87,6 +87,11 @@
     const ACTOR = "AgentSidebar";
     const PREF_SHORTCUT = "uc.agent-sidebar.shortcut";
     const PREF_MAX_CHARS = "uc.agent-sidebar.max-page-chars";
+    const PREF_PDF_VISION = "uc.agent-sidebar.pdf-vision";
+    const PREF_FAIL_PDF_RENDER = "uc.agent-sidebar.test-fail-pdf-render";
+    try {
+      Services.prefs.getDefaultBranch("").setBoolPref(PREF_PDF_VISION, false);
+    } catch {}
     // How long a question waits for the page's text, by kind: a page that
     // never finishes (a PDF that never loads) can't hold it up. The pref, in
     // ms, is for tests.
@@ -648,7 +653,8 @@
       if (!host) {
         host = /^about:/.test(spec) ? spec.split(/[?#]/)[0] : uri?.scheme === "file" ? "File" : "";
       }
-      return { title: tab.label || spec || "New Tab", host, image: tab.image || "", url: spec };
+      const isPdf = tab.linkedBrowser?.documentContentType === "application/pdf" || /\.pdf([?#]|$)/i.test(spec);
+      return { title: tab.label || spec || "New Tab", host, image: tab.image || "", url: spec, isPdf };
     }
 
     // --- The sidebar panel ----------------------------------------------------
@@ -798,12 +804,16 @@
         kind,
         // The child takes the PDF viewer's path only for the kind seen here.
         // {timedOut: true} when the page took too long.
-        getText: () => {
+        getText: (opts = {}) => {
           const ms = Services.prefs.getIntPref(PREF_READ_TIMEOUT, 0) || READ_TIMEOUT_MS[kind];
           return Promise.race([
             actor(browser.browsingContext).sendQuery("GetPageText", {
               maxChars: Services.prefs.getIntPref(PREF_MAX_CHARS, 120000),
               kind,
+              pdfVision: !!opts.pdfVision,
+              skipPages: Array.isArray(opts.skipPages) ? opts.skipPages : [],
+              skipText: !!opts.skipText,
+              failRender: Services.prefs.getBoolPref(PREF_FAIL_PDF_RENDER, false),
             }),
             new Promise(resolve => setTimeout(() => resolve({ timedOut: true }), ms)),
           ]);
@@ -1115,6 +1125,12 @@
         return watchingUid;
       },
       pageInfo,
+      get pdfVision() {
+        return Services.prefs.getBoolPref(PREF_PDF_VISION, false);
+      },
+      setPdfVision(on) {
+        Services.prefs.setBoolPref(PREF_PDF_VISION, !!on);
+      },
       /** The directory of tasks, over the page beside the sidebar. */
       toggleDirectory() {
         directory ??= new Directory(window, window.ucAgentSidebar);

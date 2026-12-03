@@ -188,6 +188,7 @@ LOG = sys.argv[1]
 CLAUDE = "--claude" in sys.argv
 UUID = "--uuid" in sys.argv
 STEER = "--no-steer" not in sys.argv
+NO_IMAGE = "--no-image" in sys.argv
 
 
 def seconds(flag):
@@ -1084,7 +1085,7 @@ for line in sys.stdin:
                 "protocolVersion": 1,
                 "agentCapabilities": {
                     "loadSession": not CLAUDE,
-                    "promptCapabilities": {"embeddedContext": True, "image": True},
+                    "promptCapabilities": {"embeddedContext": True, "image": not NO_IMAGE},
                     "sessionCapabilities": session_caps,
                 },
                 "authMethods": [],

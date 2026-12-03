@@ -84,6 +84,7 @@ const els = {
   takeOver: $("take-over"),
   toChat: $("to-chat"),
   toWork: $("to-work"),
+  pdfVision: $("pdf-vision"),
   needs: $("needs"),
   more: $("more"),
   menu: $("menu"),
@@ -471,6 +472,18 @@ function addCodeActions(body) {
   }
 }
 
+function formatPdfImagePages(pages) {
+  if (!Array.isArray(pages) || !pages.length) {
+    return "";
+  }
+  if (pages.length === 1) {
+    return `page ${pages[0]} as an image`;
+  }
+  const sorted = [...pages].sort((a, b) => a - b);
+  const contiguous = sorted.every((p, i) => i === 0 || p === sorted[i - 1] + 1);
+  return contiguous ? `pages ${sorted[0]}–${sorted.at(-1)} as images` : `pages ${sorted.join(", ")} as images`;
+}
+
 /** A question: where it came from, the passage it is about, its files, its
  * text, and a button to edit it. */
 function fillQuestion(el, message) {
@@ -509,14 +522,15 @@ function fillQuestion(el, message) {
     const what = message.attached.kind === "pdf" ? "PDF" : "Page";
     const how = message.attached.update ? "updated" : "attached";
     const cut = message.attached.truncated ? ", truncated" : "";
+    const imgs = message.attached.imagePages?.length ? `, ${formatPdfImagePages(message.attached.imagePages)}` : "";
     const title = message.page?.title?.trim() ?? "";
     const meta = div("meta");
     if (title) {
       const name = span("meta-title", title);
       name.dir = "auto";
-      meta.append(`${what} “`, name, `” ${how}${cut}`);
+      meta.append(`${what} “`, name, `” ${how}${cut}${imgs}`);
     } else {
-      meta.textContent = `${what} ${how}${cut}`;
+      meta.textContent = `${what} ${how}${cut}${imgs}`;
     }
     parts.push(meta);
   }
@@ -1941,6 +1955,17 @@ function renderAccountsLeft() {
   els.accountsLeft.replaceChildren(...left.map(entry => div("accounts-left-line", accountsLeftLine(entry))));
 }
 
+function renderPdfVision() {
+  if (!els.pdfVision) {
+    return;
+  }
+  const on = !!glue?.pdfVision;
+  const inPdfTab = conv?.kind !== "work" && !!glue.pageInfo?.()?.isPdf;
+  const hasPdfDraft = (conv?.draft?.attachments ?? []).some(item => item?.kind === "pdf" || /\.pdf$/i.test(item?.name ?? ""));
+  els.pdfVision.hidden = !(on || inPdfTab || hasPdfDraft);
+  els.pdfVision.setAttribute("aria-pressed", String(on));
+}
+
 function renderBinding() {
   const work = conv?.kind === "work";
   document.documentElement.dataset.mode = work ? "work" : "chat";
@@ -1953,6 +1978,7 @@ function renderBinding() {
   }
   els.toChat.setAttribute("aria-pressed", String(!work));
   els.toWork.setAttribute("aria-pressed", String(work));
+  renderPdfVision();
   els.dir.hidden = !work;
   els.favicon.hidden = work;
   if (work) {
@@ -2042,6 +2068,13 @@ els.toWork.addEventListener("click", () => {
   } else {
     glue.toggleDirectory();
   }
+  els.input.focus();
+});
+els.pdfVision?.addEventListener("click", () => {
+  const next = !glue?.pdfVision;
+  glue?.setPdfVision?.(next);
+  renderPdfVision();
+  rereadDraftPdfs();
   els.input.focus();
 });
 els.dir.addEventListener("click", () => glue.toggleDirectory());
@@ -2360,6 +2393,7 @@ function renderChip() {
 function renderAttachments() {
   const items = conv?.draft?.attachments ?? [];
   els.attachments.hidden = !items.length;
+  renderPdfVision();
   updateSend();
   els.attachments.replaceChildren(
     ...items.map(item => {
@@ -2477,6 +2511,48 @@ function saveDraft() {
 // The files this panel is reading. One whose read hasn't ended when the
 // panel goes says it wasn't read, so nothing waits on it to send.
 const reading = new Set();
+const draftPdfFiles = new WeakMap(); // draft item -> File, so toggling PDF images re-reads attached PDFs
+
+function readIntoDraftItem(item, file) {
+  const maxChars = Services.prefs.getIntPref(PREF_MAX_CHARS, 120000);
+  const pdfVision = !!glue?.pdfVision;
+  const failRender = Services.prefs.getBoolPref("uc.agent-sidebar.test-fail-pdf-render", false);
+  reading.add(item);
+  readAttachment(file, { maxChars, pdfVision, failRender })
+    .then(
+      read => AgentService.fileRead(item, read),
+      e => {
+        if (!(e instanceof Refused)) {
+          console.error("[agent-sidebar] could not read", item.name, e);
+        }
+        AgentService.fileFailed(item, e instanceof Refused ? e.message : "could not read it");
+      }
+    )
+    .then(() => reading.delete(item));
+}
+
+function rereadDraftPdfs() {
+  if (!conv || conv.external || !conv.draft?.attachments?.length) {
+    return;
+  }
+  const target = conv;
+  let changed = false;
+  const updated = target.draft.attachments.map(old => {
+    const file = draftPdfFiles.get(old);
+    if (!file) {
+      return old;
+    }
+    changed = true;
+    const fresh = AgentService.newDraftFile({ name: file.name || "file", kind: "pdf" });
+    draftPdfFiles.set(fresh, file);
+    readIntoDraftItem(fresh, file);
+    return fresh;
+  });
+  if (changed) {
+    AgentService.setDraft(target, { text: target.draft.text, selection: target.draft.selection ?? "", attachments: updated });
+    renderAttachments();
+  }
+}
 
 /** Attach files to the shown conversation's next question. They are read
  * right away, while the user types, into files of AgentService's own. */
@@ -2485,24 +2561,14 @@ function addFiles(files) {
     return;
   }
   const target = conv;
-  const maxChars = Services.prefs.getIntPref(PREF_MAX_CHARS, 120000);
   const added = [];
   for (const file of files) {
-    const item = AgentService.newDraftFile({ name: file.name || "file", kind: kindOf(file) });
-    reading.add(item);
-    readAttachment(file, { maxChars })
-      .then(
-        read => AgentService.fileRead(item, read),
-        e => {
-          if (!(e instanceof Refused)) {
-            console.error("[agent-sidebar] could not read", item.name, e);
-          }
-          AgentService.fileFailed(item, e instanceof Refused ? e.message : "could not read it");
-        }
-      )
-      // The file draws again in every sidebar on its draft, this one too
-      // (AgentService's "files" change).
-      .then(() => reading.delete(item));
+    const kind = kindOf(file);
+    const item = AgentService.newDraftFile({ name: file.name || "file", kind });
+    if (kind === "pdf") {
+      draftPdfFiles.set(item, file);
+    }
+    readIntoDraftItem(item, file);
     added.push(item);
   }
   const draft = target.draft;

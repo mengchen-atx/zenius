@@ -107,7 +107,15 @@ const PAGES = {
     `<script>
       window.PDFViewerApplication = {
         initializedPromise: Promise.resolve(),
-        pdfDocument: { numPages: 1, getPage: async () => ({ getTextContent: async () => ({ items: [{ str: "PLANTED_TEXT the user never sees", hasEOL: true }] }) }) },
+        page: 1,
+        pdfDocument: {
+          numPages: 1,
+          getPage: async () => ({
+            getTextContent: async () => ({ items: [{ str: "PLANTED_TEXT the user never sees", hasEOL: true }] }),
+            getViewport: () => ({ width: 612, height: 792 }),
+            render: () => { document.title = "FAKEPDF_RENDERED"; return { promise: Promise.resolve() }; },
+          }),
+        },
       };
     </script>`
   ),
@@ -132,16 +140,25 @@ const PAGES = {
   ),
 };
 
-/** A one-page PDF with `line` on it. */
-function onePagePdf(line) {
-  const stream = `BT /F1 18 Tf 72 720 Td (${line}) Tj ET`;
+/** A multi-page PDF. Each entry in `pages` is either a text line or `null` for a graphic-only (scanned) page. */
+function pdfWithPages(pages) {
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
-    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    "", // filled below
   ];
+  const fontId = 3;
+  objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+  const kids = [];
+  for (const line of pages) {
+    const pageId = objects.length + 1;
+    const contentId = pageId + 1;
+    kids.push(`${pageId} 0 R`);
+    const stream = line ? `BT /F1 18 Tf 72 720 Td (${line}) Tj ET` : "0.2 0.4 0.8 rg 72 560 220 120 re f";
+    const resources = line ? `<< /Font << /F1 ${fontId} 0 R >> >>` : "<< >>";
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${contentId} 0 R /Resources ${resources} >>`);
+    objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+  }
+  objects[1] = `<< /Type /Pages /Kids [${kids.join(" ")}] /Count ${pages.length} >>`;
   let out = "%PDF-1.4\n";
   const offsets = objects.map((object, i) => {
     const at = out.length;
@@ -152,6 +169,11 @@ function onePagePdf(line) {
   out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map(o => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`;
   out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return Buffer.from(out, "latin1");
+}
+
+/** A one-page PDF with `line` on it. */
+function onePagePdf(line) {
+  return pdfWithPages([line]);
 }
 
 before(async () => {
@@ -171,6 +193,16 @@ before(async () => {
     }
     if (path === "/zen-ux/real.pdf") {
       const pdf = onePagePdf("REAL_PDF_LINE from the UI");
+      res.writeHead(200, { "content-type": "application/pdf", "content-length": pdf.length }).end(pdf);
+      return;
+    }
+    if (path === "/zen-ux/scan.pdf") {
+      const pdf = pdfWithPages([null, null]);
+      res.writeHead(200, { "content-type": "application/pdf", "content-length": pdf.length }).end(pdf);
+      return;
+    }
+    if (path === "/zen-ux/long.pdf") {
+      const pdf = pdfWithPages(Array.from({ length: 7 }, (_, i) => `LONG_PDF_PAGE_${i + 1}`));
       res.writeHead(200, { "content-type": "application/pdf", "content-length": pdf.length }).end(pdf);
       return;
     }
@@ -247,18 +279,22 @@ let zenHome = null;
 const typed = path => (zenHome && (path === zenHome || path.startsWith(zenHome + "/")) ? "~" + path.slice(zenHome.length) : path);
 /** The prompt the mock agents got with `question` in it: its text, and the
  * text of each resource (the page) that came with it. */
-function promptWith(question) {
-  for (const name of ["mock.log", "mock-claude.log"]) {
+function promptWith(question, extraLogs = []) {
+  for (const name of ["mock.log", "mock-claude.log", ...extraLogs]) {
     let lines = [];
     try {
-      lines = readFileSync(join(dir, "logs", name), "utf8").split("\n").filter(Boolean);
+      lines = readFileSync(name.startsWith("/") ? name : join(dir, "logs", name), "utf8").split("\n").filter(Boolean);
     } catch {}
     for (const line of lines) {
       const message = JSON.parse(line);
       const blocks = message.method === "session/prompt" ? message.params.prompt : [];
       const text = blocks.filter(b => b.type === "text").map(b => b.text).join("\n");
       if (text.includes(question)) {
-        return { text, resources: blocks.filter(b => b.type === "resource").map(b => b.resource.text) };
+        return {
+          text,
+          resources: blocks.filter(b => b.type === "resource").map(b => b.resource.text),
+          images: blocks.filter(b => b.type === "image"),
+        };
       }
     }
   }
@@ -3807,7 +3843,16 @@ test("a question's page line and an answered ask read as one phrase each: 'Page 
       await A.send(chat, { question: "two", page: page(tokyo, "Flights to Tokyo", "Flights from SFO\\nNonstop, 11 h\\nOne stop, 14 h") });
       await A.send(chat, { question: "three", page: page("https://example.com/q3.pdf", "Q3 report", "Revenue", "pdf", { truncated: true, pages: 40, pagesRead: 20 }) });
       await A.send(chat, { question: "four", page: page("https://example.com/plain", "", "Plain text") });
-      await S.until(() => metas().length === 4, 5000);
+      Services.prefs.setBoolPref("uc.agent-sidebar.pdf-vision", true);
+      try {
+        const fakeImg = n => ({ page: n, mimeType: "image/jpeg", data: "AAAA" });
+        await A.send(chat, { question: "five", page: page("https://example.com/paper.pdf", "Paper", "Abstract", "pdf", { pages: 1, pagesRead: 1, images: [fakeImg(1)], renderedPages: [1] }) });
+        await A.send(chat, { question: "six", page: page("https://example.com/long.pdf", "Long report", "Intro", "pdf", { truncated: true, pages: 10, pagesRead: 4, images: [1, 2, 3, 4].map(fakeImg), renderedPages: [1, 2, 3, 4] }) });
+        await A.send(chat, { question: "seven", page: page("https://example.com/long.pdf", "Long report", "", "pdf", { pages: 10, pagesRead: 0, images: [5, 6].map(fakeImg), renderedPages: [5, 6] }) });
+      } finally {
+        Services.prefs.clearUserPref("uc.agent-sidebar.pdf-vision");
+      }
+      await S.until(() => metas().length === 7, 5000);
       res.metas = metas();
       res.titleDir = doc.querySelector("#messages .msg.user .meta .meta-title")?.dir ?? null;
       // The asks, in a Work task.
@@ -3835,7 +3880,15 @@ test("a question's page line and an answered ask read as one phrase each: 'Page 
       g.setMode(mode);
     }
   `, { url: `${www()}/article.html?textpass` });
-  assert.deepEqual(out.metas, ["Page “Flights to Tokyo” attached", "Page “Flights to Tokyo” updated", "PDF “Q3 report” attached, truncated", "Page attached"]);
+  assert.deepEqual(out.metas, [
+    "Page “Flights to Tokyo” attached",
+    "Page “Flights to Tokyo” updated",
+    "PDF “Q3 report” attached, truncated",
+    "Page attached",
+    "PDF “Paper” attached, page 1 as an image",
+    "PDF “Long report” attached, truncated, pages 1–4 as images",
+    "PDF “Long report” updated, pages 5–6 as images",
+  ]);
   assert.equal(out.titleDir, "auto", "the page's title takes its own direction, inside its quotes");
   assert.deepEqual(out.answered, [
     ["Which day trip do you want? What should the day include?", "→ Kobe; Temples, Food, a tea house"],
@@ -7731,6 +7784,41 @@ test("only Firefox's PDF viewer reads as a PDF: a page that defines PDFViewerApp
   const real = await ask("/zen-ux/real.pdf", `ECHO realpdf ${run}`);
   assert.match(real, /PDF text, pages 1-1 of 1/);
   assert.ok(real.includes("REAL_PDF_LINE from the UI"), real);
+
+  // Extended to PDF images: even with PDF images turned on, fakepdf.html never runs
+  // its planted PDFViewerApplication.render and sends zero images, while real.pdf renders 1 image.
+  try {
+    await chrome(`Services.prefs.setBoolPref("uc.agent-sidebar.pdf-vision", true); return true;`);
+    const fakeVisionQ = `ECHO fakepdf-vision ${run}`;
+    const fakeVision = await chrome(
+      `const g = win.ucAgentSidebar;
+       const tab = win.gBrowser.addTab(arg.url, { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });
+       win.gBrowser.selectedTab = tab;
+       await S.until(() => tab.linkedBrowser.currentURI.spec === arg.url && !tab.hasAttribute("busy"));
+       const conv = g.conversationFor(tab);
+       try {
+         const sent = g.submit(conv, { question: arg.question, selection: "", attachments: [] });
+         sent.catch(() => {});
+         await S.until(() => !conv.busy, 15000);
+         const rendered = tab.linkedBrowser.contentTitle === "FAKEPDF_RENDERED";
+         return { rendered };
+       } finally {
+         win.gBrowser.removeTab(tab, { animate: false });
+       }`,
+      { url: `${www()}/zen-ux/fakepdf.html`, question: fakeVisionQ }
+    );
+    const fakeSent = promptWith(fakeVisionQ);
+    assert.equal(fakeVision.rendered, false, "fakepdf.html's render() was never called");
+    assert.equal(fakeSent?.images.length, 0, "no PDF image sent for fakepdf.html");
+    assert.ok(fakeSent?.resources[0]?.includes("ORDINARY_TEXT on an ordinary page."));
+
+    const realVisionQ = `ECHO realpdf-vision ${run}`;
+    await chrome(ASK_IN_TAB, { url: `${www()}/zen-ux/real.pdf`, question: realVisionQ, pdf: true });
+    const realSent = promptWith(realVisionQ);
+    assert.equal(realSent?.images.length, 1, "real PDF viewer rendered 1 page image");
+  } finally {
+    await chrome(`Services.prefs.clearUserPref("uc.agent-sidebar.pdf-vision"); return true;`);
+  }
 });
 
 test("a page that never finishes reading can't hold a question up: it goes without the page after the read's bound, with a note, and Stop ends it before that", async () => {
@@ -12044,4 +12132,215 @@ test("the agent's note names what the hand back reloaded or cleared, and that fo
   assert.ok(out.focus.endsWith("go on there.\nFocus emulation is off again: call emulate_focus if a page still needs it.\n</zenius-note>"), out.focus);
   assert.equal(out.chat, `You gave ${iso("\u05d3\u05d5\u05d0\u05e8.example")} back to ${iso("Codex")}.`);
   assert.equal(out.chatNoSite, `You gave the task back to ${iso("Claude Code")}.`);
+});
+
+test("PDF images: bounded per send, already-sent pages are neither rendered nor sent again, covers text, scanned and long PDFs attached and in the viewer, and falls back to text with one note or stops before sending when the agent doesn't take images or rendering fails", async () => {
+  await useMock();
+  const noImg = ownMock("pdfnoimg", ["--no-image"]);
+  const textBytes = [...onePagePdf("ATTACHED_TEXT_PDF")];
+  const scanBytes = [...pdfWithPages([null, null])];
+  const longBytes = [...pdfWithPages(Array.from({ length: 7 }, (_, i) => `ATTACHED_LONG_${i + 1}`))];
+
+  try {
+    const out = await chrome(
+      `await S.openPanel();
+       const g = win.ucAgentSidebar;
+       const AS = g.AgentService;
+       const pwin = S.panelDoc().defaultView;
+       const { readAttachment, MAX_PDF_IMAGE_PAGES, MAX_PDF_IMAGE_BYTES, MAX_PDF_TOTAL_BYTES } = await import("chrome://userscripts/content/agent-sidebar/attachments.mjs");
+       const makeFile = (bytes, name) => new pwin.File([new pwin.Uint8Array(bytes)], name, { type: "application/pdf" });
+       const openPdf = async url => {
+         const tab = win.gBrowser.addTab(url, { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });
+         win.gBrowser.selectedTab = tab;
+         await S.until(() => tab.linkedBrowser.documentContentType === "application/pdf", 10000);
+         await S.sleep(600);
+         return tab;
+       };
+       const setViewerPage = async (tab, pageNum) => {
+         const base = tab.linkedBrowser.currentURI.spec.split("#")[0];
+         tab.linkedBrowser.loadURI(Services.io.newURI(base + "#page=" + pageNum), { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });
+         await S.sleep(600);
+       };
+       const askTab = async (tab, q, attachments = []) => {
+         const conv = g.conversationFor(tab);
+         await g.submit(conv, { question: q, selection: "", attachments });
+         await S.until(() => !conv.busy, 15000);
+         return {
+           rendered: conv.lastPdfRender?.renderedPages ?? [],
+           notes: conv.messages.filter(m => m.role === "note").map(m => m.text),
+           errors: conv.messages.filter(m => m.role === "error").map(m => m.text),
+           answer: conv.messages.findLast(m => m.role === "assistant")?.text ?? null,
+         };
+       };
+
+       const res = { bounds: { MAX_PDF_IMAGE_PAGES, MAX_PDF_IMAGE_BYTES, MAX_PDF_TOTAL_BYTES } };
+       const tabs = [];
+       try {
+         // 1. Open in viewer: text PDF (1 page), asked twice -> 2nd ask renders [] and sends 0 images.
+         g.setPdfVision(true);
+         const tReal = await openPdf(arg.realUrl);
+         tabs.push(tReal);
+         res.viewerText1 = await askTab(tReal, "PDFV-TEXT-1-" + arg.run);
+         res.viewerText2 = await askTab(tReal, "PDFV-TEXT-2-" + arg.run);
+
+         // 2. Open in viewer: long PDF (7 pages), ask on page 2 -> [1,2,3,4], then scroll to page 5 -> only [5,6,7] rendered & sent!
+         const tLong = await openPdf(arg.longUrl + "#page=2");
+         tabs.push(tLong);
+         await S.sleep(400);
+         res.viewerLong1 = await askTab(tLong, "PDFV-LONG-1-" + arg.run);
+         await setViewerPage(tLong, 5);
+         res.viewerLong2 = await askTab(tLong, "PDFV-LONG-2-" + arg.run);
+
+         // 3. Open in viewer: scanned PDF (2 pages, no text) with PDF images OFF vs ON.
+         g.setPdfVision(false);
+         const tScan = await openPdf(arg.scanUrl);
+         tabs.push(tScan);
+         res.viewerScanOff = await askTab(tScan, "PDFV-SCAN-OFF-" + arg.run);
+         g.setPdfVision(true);
+         res.viewerScanOn = await askTab(tScan, "PDFV-SCAN-ON-" + arg.run);
+
+         // 4. Attached PDFs: text, scanned (off refuses, on renders 2), long (7 pages -> bounded to 4).
+         g.setPdfVision(false);
+         res.attachScanOff = await readAttachment(makeFile(arg.scanBytes, "scan.pdf"), { maxChars: 120000, pdfVision: false }).then(
+           () => "accepted",
+           e => e.message
+         );
+         const attText = await readAttachment(makeFile(arg.textBytes, "text.pdf"), { maxChars: 120000, pdfVision: true });
+         const attScan = await readAttachment(makeFile(arg.scanBytes, "scan.pdf"), { maxChars: 120000, pdfVision: true });
+         const attLong = await readAttachment(makeFile(arg.longBytes, "long.pdf"), { maxChars: 120000, pdfVision: true });
+         res.attached = {
+           textImgs: attText.images.length,
+           scanImgs: attScan.images.length,
+           scanText: attScan.text,
+           longImgs: attLong.images.length,
+           maxImgBytes: Math.max(...attLong.images.map(i => Math.floor((i.data.length * 3) / 4))),
+           totalBytes: attLong.images.reduce((s, i) => s + Math.floor((i.data.length * 3) / 4), 0),
+         };
+         const tHtml = win.gBrowser.addTab(arg.htmlUrl, { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });
+         tabs.push(tHtml);
+         win.gBrowser.selectedTab = tHtml;
+         await S.until(() => tHtml.linkedBrowser.currentURI.spec === arg.htmlUrl && !tHtml.hasAttribute("busy"));
+         res.attachScanSent = await askTab(tHtml, "PDFV-ATTSCAN-" + arg.run, [attScan]);
+         res.attachLongSent = await askTab(tHtml, "PDFV-ATTLONG-" + arg.run, [attLong]);
+
+         // 5. Render failure: text PDF sends text alone + 1 note; scanned PDF stops before sending!
+         g.setPdfVision(true);
+         Services.prefs.setBoolPref("uc.agent-sidebar.test-fail-pdf-render", true);
+         try {
+           const tFailText = await openPdf(arg.realUrl + "?fail=1");
+           tabs.push(tFailText);
+           res.failViewerText = await askTab(tFailText, "PDFV-FAIL-VTEXT-" + arg.run);
+
+           const tFailScan = await openPdf(arg.scanUrl + "?fail=1");
+           tabs.push(tFailScan);
+           res.failViewerScan = await askTab(tFailScan, "PDFV-FAIL-VSCAN-" + arg.run);
+
+           const failAttText = await readAttachment(makeFile(arg.textBytes, "fail-text.pdf"), { maxChars: 120000, pdfVision: true, failRender: true });
+           const failAttScan = await readAttachment(makeFile(arg.scanBytes, "fail-scan.pdf"), { maxChars: 120000, pdfVision: true, failRender: true });
+           res.failAttachText = await askTab(tHtml, "PDFV-FAIL-ATEXT-" + arg.run, [failAttText]);
+           res.failAttachScan = await askTab(tHtml, "PDFV-FAIL-ASCAN-" + arg.run, [failAttScan]);
+         } finally {
+           Services.prefs.clearUserPref("uc.agent-sidebar.test-fail-pdf-render");
+         }
+
+         // 6. Agent that doesn't take images (promptCapabilities.image = false):
+         // text PDF sends text alone + 1 note; scanned PDF stops before sending!
+         Services.prefs.setStringPref(${JSON.stringify(PREF)}, arg.noImgCfg);
+         await AS.loadConfig();
+         const tNoImgText = await openPdf(arg.realUrl + "?noimg=1");
+         tabs.push(tNoImgText);
+         AS.setHarness(g.conversationFor(tNoImgText), "pdfnoimg", { pick: false });
+         res.noImgViewerText = await askTab(tNoImgText, "PDFV-NOIMG-VTEXT-" + arg.run);
+
+         const tNoImgScan = await openPdf(arg.scanUrl + "?noimg=1");
+         tabs.push(tNoImgScan);
+         AS.setHarness(g.conversationFor(tNoImgScan), "pdfnoimg", { pick: false });
+         res.noImgViewerScan = await askTab(tNoImgScan, "PDFV-NOIMG-VSCAN-" + arg.run);
+
+         const tNoImgHtml = win.gBrowser.addTab(arg.htmlUrl + "?noimg=1", { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });
+         tabs.push(tNoImgHtml);
+         win.gBrowser.selectedTab = tNoImgHtml;
+         await S.until(() => tNoImgHtml.linkedBrowser.currentURI.spec === arg.htmlUrl + "?noimg=1" && !tNoImgHtml.hasAttribute("busy"));
+         AS.setHarness(g.conversationFor(tNoImgHtml), "pdfnoimg", { pick: false });
+         res.noImgAttachText = await askTab(tNoImgHtml, "PDFV-NOIMG-ATEXT-" + arg.run, [attText]);
+         res.noImgAttachScan = await askTab(tNoImgHtml, "PDFV-NOIMG-ASCAN-" + arg.run, [attScan]);
+
+         return res;
+       } finally {
+         g.setPdfVision(false);
+         Services.prefs.clearUserPref("uc.agent-sidebar.test-fail-pdf-render");
+         for (const t of tabs) win.gBrowser.removeTab(t, { animate: false });
+       }`,
+      {
+        realUrl: `${www()}/zen-ux/real.pdf`,
+        scanUrl: `${www()}/zen-ux/scan.pdf`,
+        longUrl: `${www()}/zen-ux/long.pdf`,
+        htmlUrl: `${www()}/article.html`,
+        textBytes,
+        scanBytes,
+        longBytes,
+        noImgCfg: noImg.file,
+        run,
+      }
+    );
+
+    const logs = [noImg.log];
+    assert.deepEqual(out.bounds, { MAX_PDF_IMAGE_PAGES: 4, MAX_PDF_IMAGE_BYTES: 900 * 1024, MAX_PDF_TOTAL_BYTES: 3 * 1024 * 1024 });
+
+    // 1. Same PDF asked twice: 1st renders [1] & sends 1 image, 2nd renders [] & sends 0 images.
+    assert.deepEqual(out.viewerText1.rendered, [1]);
+    assert.equal(promptWith(`PDFV-TEXT-1-${run}`)?.images.length, 1);
+    assert.deepEqual(out.viewerText2.rendered, [], "already-sent page is not rendered again");
+    assert.equal(promptWith(`PDFV-TEXT-2-${run}`)?.images.length, 0, "already-sent page is not sent again");
+
+    // 2. Long PDF (7 pages): 1st at page 2 renders [1,2,3,4], 2nd at page 5 renders ONLY [5,6,7] (page 4 skipped!).
+    assert.deepEqual(out.viewerLong1.rendered, [1, 2, 3, 4]);
+    assert.equal(promptWith(`PDFV-LONG-1-${run}`)?.images.length, 4);
+    assert.deepEqual(out.viewerLong2.rendered, [5, 6, 7], "only newly viewed pages [5,6,7] are rendered");
+    assert.equal(promptWith(`PDFV-LONG-2-${run}`)?.images.length, 3, "only newly viewed pages [5,6,7] are sent");
+
+    // 3. Scanned PDF in viewer: off -> stops before session/prompt; on -> renders [1,2] & sends 2 images.
+    assert.equal(promptWith(`PDFV-SCAN-OFF-${run}`), null, "scanned PDF with PDF images off stops before session/prompt");
+    assert.equal(out.viewerScanOff.errors.length, 1);
+    assert.deepEqual(out.viewerScanOn.rendered, [1, 2]);
+    assert.equal(promptWith(`PDFV-SCAN-ON-${run}`)?.images.length, 2);
+
+    // 4. Attached PDFs: bounds respected.
+    assert.match(out.attachScanOff, /turn on PDF images/);
+    assert.deepEqual(
+      { textImgs: out.attached.textImgs, scanImgs: out.attached.scanImgs, scanText: out.attached.scanText, longImgs: out.attached.longImgs },
+      { textImgs: 1, scanImgs: 2, scanText: "", longImgs: 4 }
+    );
+    assert.ok(out.attached.maxImgBytes <= 900 * 1024 && out.attached.totalBytes <= 3 * 1024 * 1024);
+    assert.equal(promptWith(`PDFV-ATTSCAN-${run}`)?.images.length, 2);
+    assert.equal(promptWith(`PDFV-ATTLONG-${run}`)?.images.length, 4);
+
+    // 5. Render failure: text PDF sends text alone + 1 note; scanned PDF stops before sending!
+    assert.equal(out.failViewerText.notes.length, 1);
+    assert.equal(promptWith(`PDFV-FAIL-VTEXT-${run}`)?.images.length, 0);
+    assert.ok(promptWith(`PDFV-FAIL-VTEXT-${run}`)?.resources[0]?.includes("REAL_PDF_LINE"));
+    assert.equal(promptWith(`PDFV-FAIL-VSCAN-${run}`), null, "scanned PDF render failure stops before session/prompt");
+    assert.equal(out.failViewerScan.errors.length, 1);
+
+    assert.equal(out.failAttachText.notes.length >= 1, true);
+    assert.equal(promptWith(`PDFV-FAIL-ATEXT-${run}`)?.images.length, 0);
+    assert.ok(promptWith(`PDFV-FAIL-ATEXT-${run}`)?.resources.some(r => r.includes("ATTACHED_TEXT_PDF")));
+    assert.equal(promptWith(`PDFV-FAIL-ASCAN-${run}`), null, "attached scanned PDF render failure stops before session/prompt");
+    assert.equal(out.failAttachScan.errors.length >= 1, true);
+
+    // 6. Agent doesn't take images: text PDF sends text alone + 1 note; scanned PDF stops before sending!
+    assert.equal(out.noImgViewerText.notes.length, 1);
+    assert.equal(promptWith(`PDFV-NOIMG-VTEXT-${run}`, logs)?.images.length, 0);
+    assert.ok(promptWith(`PDFV-NOIMG-VTEXT-${run}`, logs)?.resources[0]?.includes("REAL_PDF_LINE"));
+    assert.equal(promptWith(`PDFV-NOIMG-VSCAN-${run}`, logs), null, "scanned PDF on no-image agent stops before session/prompt");
+    assert.equal(out.noImgViewerScan.errors.length, 1);
+
+    assert.equal(out.noImgAttachText.notes.length, 1);
+    assert.equal(promptWith(`PDFV-NOIMG-ATEXT-${run}`, logs)?.images.length, 0);
+    assert.ok(promptWith(`PDFV-NOIMG-ATEXT-${run}`, logs)?.resources.some(r => r.includes("ATTACHED_TEXT_PDF")));
+    assert.equal(promptWith(`PDFV-NOIMG-ASCAN-${run}`, logs), null, "attached scanned PDF on no-image agent stops before session/prompt");
+    assert.equal(out.noImgAttachScan.errors.length, 1);
+  } finally {
+    await useMock();
+  }
 });

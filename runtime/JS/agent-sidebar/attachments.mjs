@@ -23,6 +23,10 @@ const MAX_IMAGE_BYTES = 3.5 * 1024 * 1024;
 // Formats both agents read as they are; others are converted to PNG.
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 const THUMB_EDGE = 96;
+export const MAX_PDF_IMAGE_PAGES = 4;
+export const MAX_PDF_IMAGE_EDGE = 1400;
+export const MAX_PDF_IMAGE_BYTES = 900 * 1024;
+export const MAX_PDF_TOTAL_BYTES = 3 * 1024 * 1024;
 const TYPES_BY_EXTENSION = {
   pdf: "application/pdf",
   png: "image/png",
@@ -72,7 +76,7 @@ function chars(n) {
  * pages?, pagesRead? } for a PDF or a text file. Throws an Error whose message
  * says why the file cannot be attached.
  */
-export async function readAttachment(file, { maxChars }) {
+export async function readAttachment(file, { maxChars, pdfVision = false, failRender = false }) {
   const name = file.name || "file";
   if (file.size > MAX_FILE_BYTES) {
     throw new Refused(`too big (${size(file.size)}; the limit is 50 MB)`);
@@ -89,7 +93,7 @@ export async function readAttachment(file, { maxChars }) {
     case "image":
       return { ...base, ...(await readImage(file)) };
     case "pdf":
-      return { ...base, ...(await readPdf(file, maxChars)) };
+      return { ...base, ...(await readPdf(file, maxChars, { pdfVision: !!pdfVision, failRender: !!failRender })) };
     default:
       return { ...base, ...(await readText(file, maxChars)) };
   }
@@ -202,7 +206,46 @@ async function pageText(pdf, number) {
   }
 }
 
-async function readPdf(file, maxChars) {
+async function renderPdfPage(pdf, number) {
+  const page = await pdf.getPage(number);
+  try {
+    const unscaled = page.getViewport({ scale: 1 });
+    const scale = Math.min(2, MAX_PDF_IMAGE_EDGE / Math.max(unscaled.width || 1, unscaled.height || 1));
+    const viewport = page.getViewport({ scale });
+    const width = Math.max(1, Math.round(viewport.width));
+    const height = Math.max(1, Math.round(viewport.height));
+    const canvas = new OffscreenCanvas(width, height);
+    const ctx = canvas.getContext("2d", { alpha: false });
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, width, height);
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    let chosen = null;
+    for (const quality of [0.82, 0.65, 0.5]) {
+      const blob = await canvas.convertToBlob({ type: "image/jpeg", quality });
+      if (blob.size <= MAX_PDF_IMAGE_BYTES) {
+        chosen = blob;
+        break;
+      }
+    }
+    if (!chosen) {
+      return null;
+    }
+    let thumb;
+    if (number === 1) {
+      const tScale = Math.min(1, THUMB_EDGE / Math.max(width, height));
+      const tBlob = await encode(canvas, Math.max(1, Math.round(width * tScale)), Math.max(1, Math.round(height * tScale)), "image/jpeg", 0.8);
+      thumb = `data:image/jpeg;base64,${await base64(tBlob)}`;
+    }
+    return { page: number, mimeType: "image/jpeg", data: await base64(chosen), bytes: chosen.size, thumb };
+  } catch (e) {
+    console.error("[agent-sidebar] could not render attached PDF page", number, e);
+    return null;
+  } finally {
+    page.cleanup();
+  }
+}
+
+async function readPdf(file, maxChars, { pdfVision = false, failRender = false } = {}) {
   let module;
   try {
     module = await loadPdfJs();
@@ -249,16 +292,51 @@ async function readPdf(file, maxChars) {
         length += part.length + 2;
       }
     }
-    if (!found) {
-      throw new Refused("no text in this PDF (a scan?); paste a screenshot of the page instead");
+    if (!found && !pdfVision) {
+      throw new Refused("no text in this PDF (a scan?); turn on PDF images or paste a screenshot instead");
     }
+    let images = [];
+    let thumb;
+    let renderFailed = false;
+    if (pdfVision && pages > 0) {
+      const count = Math.min(pages, MAX_PDF_IMAGE_PAGES);
+      let totalBytes = 0;
+      for (let n = 1; n <= count; n++) {
+        if (failRender) {
+          renderFailed = true;
+          images = [];
+          thumb = undefined;
+          break;
+        }
+        const img = await renderPdfPage(pdf, n);
+        if (!img) {
+          renderFailed = true;
+          images = [];
+          thumb = undefined;
+          break;
+        }
+        if (totalBytes + img.bytes > MAX_PDF_TOTAL_BYTES) {
+          break;
+        }
+        totalBytes += img.bytes;
+        if (img.thumb) {
+          thumb = img.thumb;
+        }
+        images.push({ page: img.page, mimeType: img.mimeType, data: img.data });
+      }
+    }
+    const baseInfo = truncated ? `${plural(pages, "page")}, first ${pagesRead} read` : plural(pages, "page");
     return {
       kind: "pdf",
-      text: parts.join("\n\n"),
+      text: found ? parts.join("\n\n") : "",
       pages,
       pagesRead,
-      truncated,
-      info: truncated ? `${plural(pages, "page")}, first ${pagesRead} read` : plural(pages, "page"),
+      truncated: found && truncated,
+      images,
+      wantedImages: !!pdfVision,
+      renderFailed,
+      ...(thumb ? { thumb } : {}),
+      info: images.length ? `${baseInfo}, ${plural(images.length, "image")}` : baseInfo,
     };
   } finally {
     await task.destroy().catch(() => {});

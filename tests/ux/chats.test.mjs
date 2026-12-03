@@ -36,6 +36,26 @@ let config;
 let profile;
 
 const page = (title, body) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body><p>${body}</p></body></html>`;
+function onePagePdf(line) {
+  const stream = `BT /F1 18 Tf 72 720 Td (${line}) Tj ET`;
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let out = "%PDF-1.4\n";
+  const offsets = objects.map((object, i) => {
+    const at = out.length;
+    out += `${i + 1} 0 obj\n${object}\nendobj\n`;
+    return at;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map(o => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`;
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, "latin1");
+}
 const www = () => `http://127.0.0.1:${server.address().port}`;
 /** Chrome JS with the sidebar's scene helpers (`S`) first; `arg` is bound to `arg`. */
 const chrome = (code, arg) => client.call("dev.evalChrome", { code: `${SCENE}\n${HELPERS}\n${code}`, arg });
@@ -174,7 +194,13 @@ before(async () => {
   }
   client = await connect(instance, { callTimeout: 60000 });
   server = createServer((req, res) => {
-    const name = new URL(req.url, "http://x").pathname.match(/^\/chat\/([a-z0-9-]+)\.html$/)?.[1];
+    const pathname = new URL(req.url, "http://x").pathname;
+    if (pathname === "/chat/doc.pdf") {
+      const pdf = onePagePdf(`PDFBODY-${run}`);
+      res.writeHead(200, { "content-type": "application/pdf", "content-length": pdf.length }).end(pdf);
+      return;
+    }
+    const name = pathname.match(/^\/chat\/([a-z0-9-]+)\.html$/)?.[1];
     if (!name) {
       res.writeHead(404).end("not found");
       return;
@@ -404,6 +430,52 @@ test("the file keeps what the panel shows and nothing else: an answer to an ask 
   assert.ok(!out.file.includes(`PAGEBODY-secret-${run}`), "never the page text the agent was sent");
   assert.ok(!out.file.includes(`FILEBODY-${run}`) && !out.file.includes(`THUMB${run}`), "never a file's contents, nor its thumbnail");
   assert.deepEqual(out.files, [{ name: `notes-${run}.txt`, kind: "text" }], "the file by its name");
+
+  // Extended to a rendered PDF (open in the viewer and attached with PDF images on):
+  // neither rendered JPEG bytes nor PDF thumbnails enter agent-sidebar-chats.json.
+  const pdfBytes = [...onePagePdf(`ATTACHEDPDF-${run}`)];
+  const pdfOut = await chrome(
+    `
+    await S.openPanel();
+    g.setMode("chat");
+    g.setPdfVision(true);
+    const { readAttachment } = await import("chrome://userscripts/content/agent-sidebar/attachments.mjs");
+    const t = win.gBrowser.addTab(arg.pdfUrl, { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });
+    win.gBrowser.selectedTab = t;
+    await S.until(() => t.linkedBrowser.documentContentType === "application/pdf", 10000);
+    await S.sleep(500);
+    const conv = g.conversationFor(t);
+    try {
+      const pwin = V.pdoc().defaultView;
+      const attachedPdf = await readAttachment(new pwin.File([new pwin.Uint8Array(arg.pdfBytes)], "paper-" + arg.run + ".pdf", { type: "application/pdf" }), { maxChars: 120000, pdfVision: true });
+      const sent = g.submit(conv, { question: "Rendered PDF check " + arg.run, selection: "", attachments: [attachedPdf] });
+      sent.catch(() => {});
+      await S.until(() => conv.busy, 5000);
+      await S.until(() => !conv.busy, 15000);
+      await S.until(async () => await savedWith("Rendered PDF check " + arg.run), 8000);
+      const chat = await savedWith("Rendered PDF check " + arg.run);
+      return {
+        saved: !!chat,
+        answer: conv.messages.findLast(m => m.role === "assistant")?.text ?? "",
+        attachedImages: attachedPdf.images?.length ?? 0,
+        hadThumb: !!attachedPdf.thumb,
+        file: JSON.stringify(chat),
+        files: chat?.messages.filter(m => m.role === "user").flatMap(m => m.files ?? []) ?? [],
+      };
+    } finally {
+      g.setPdfVision(false);
+      win.gBrowser.removeTab(t, { animate: false });
+    }
+  `,
+    { pdfUrl: `${www()}/chat/doc.pdf`, pdfBytes, run }
+  );
+  assert.equal(pdfOut.saved, true);
+  assert.equal(pdfOut.attachedImages, 1);
+  assert.equal(pdfOut.hadThumb, true);
+  assert.match(pdfOut.answer, /images=2/, "the agent received both rendered PDF page images");
+  assert.ok(!pdfOut.file.includes(`PDFBODY-${run}`) && !pdfOut.file.includes(`ATTACHEDPDF-${run}`), "never the PDF text");
+  assert.ok(!pdfOut.file.includes("/9j/") && !pdfOut.file.includes("data:image/"), "never rendered PDF images or thumbnails in agent-sidebar-chats.json");
+  assert.deepEqual(pdfOut.files, [{ name: `paper-${run}.pdf`, kind: "pdf" }]);
 });
 
 test("a duplicated tab gets a chat of its own, a copy of the thread, so the two tabs never write over each other; Undo Close Tab brings a closed tab's chat back", async () => {

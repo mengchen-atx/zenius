@@ -628,6 +628,8 @@ class Conversation {
   steerCancel = false; // the turn was stopped for a steer (deliverSteer), not by the user
   turnSteers = []; // the user messages steered into this turn
   sentPages = new Map(); // page URL -> { kind, text }: what this session has of each page
+  sentPdfImages = new Map(); // page URL -> Set<number> of PDF pages already sent as images
+  lastPdfRender = null; // { url, renderedPages } from the latest PDF viewer read
   // The session and the sessions it was forked from: their answers are in its
   // history.
   lineage = new Set();
@@ -804,20 +806,31 @@ function addedLines(before, now) {
 }
 
 /** A file the user attached in the panel, as read by attachments.mjs. */
-function attachmentBlock(file) {
+function attachmentBlocks(file, { allowImages = true } = {}) {
   if (file.kind === "image") {
-    return { type: "image", mimeType: file.mimeType, data: file.data };
+    return [{ type: "image", mimeType: file.mimeType, data: file.data }];
   }
-  const header = [`File: ${file.name}`];
-  if (file.kind === "pdf") {
-    header.push(`PDF text, pages 1-${file.pagesRead} of ${file.pages}${file.truncated ? " (truncated)" : ""}`);
-  } else if (file.truncated) {
-    header.push("Text (truncated)");
+  const blocks = [];
+  const images = allowImages && Array.isArray(file.images) ? file.images : [];
+  if (file.kind === "pdf" && !file.text && images.length) {
+    const span = images.length === 1 ? `page ${images[0].page}` : `pages 1-${images.length}`;
+    blocks.push({ type: "text", text: `File: ${file.name} (scanned PDF, ${span} of ${file.pages} as images)` });
+  } else {
+    const header = [`File: ${file.name}`];
+    if (file.kind === "pdf") {
+      header.push(`PDF text, pages 1-${file.pagesRead} of ${file.pages}${file.truncated ? " (truncated)" : ""}`);
+    } else if (file.truncated) {
+      header.push("Text (truncated)");
+    }
+    blocks.push({
+      type: "resource",
+      resource: { uri: file.uri, mimeType: "text/plain", text: `${header.join("\n")}\n\n${file.text}` },
+    });
   }
-  return {
-    type: "resource",
-    resource: { uri: file.uri, mimeType: "text/plain", text: `${header.join("\n")}\n\n${file.text}` },
-  };
+  for (const img of images) {
+    blocks.push({ type: "image", mimeType: img.mimeType, data: img.data });
+  }
+  return blocks;
 }
 
 function promptText(question, selection) {
@@ -990,7 +1003,12 @@ function own(value) {
  * `attachments.map`: a panel's array would make the list in the panel's realm
  * (own). */
 function filesOf(attachments) {
-  return Array.from(attachments ?? [], ({ name, kind, info, thumb }) => ({ name, kind, info, thumb }));
+  return Array.from(attachments ?? [], ({ name, kind, info, thumb }) => ({
+    name,
+    kind,
+    info,
+    ...(kind === "image" && thumb ? { thumb } : {}),
+  }));
 }
 
 /**
@@ -5549,6 +5567,7 @@ export const AgentService = {
       conv.instructed = !!params.systemPrompt;
       conv.instructedBy = params.systemPrompt ? "system" : null;
       conv.sentPages.clear();
+      conv.sentPdfImages.clear();
       this.dropFetches(conv);
       conv.lineage.clear();
     }
@@ -5675,6 +5694,9 @@ export const AgentService = {
       }
       await this.carryFetches(conv, source, result.sessionId);
       conv.sentPages = new Map(point.sentPages);
+      conv.sentPdfImages = new Map(
+        point.sentPdfImages ? [...point.sentPdfImages].map(([u, s]) => [u, new Set(s)]) : []
+      );
       conv.instructed = result.systemPrompt || (point.instructed && point.instructedBy === "prompt");
       conv.instructedBy = result.systemPrompt ? "system" : conv.instructed ? "prompt" : null;
       await this.adopt(conv, conn, result.sessionId, result, resets);
@@ -5922,25 +5944,33 @@ export const AgentService = {
     this.ensureSession(conv).catch(e => debug("prewarm failed:", e.message));
   },
 
-  /** The page's text, shared by the read-ahead and send(). */
-  readPage(conv, page) {
-    if (conv.pageText?.url !== page.url) {
+  /** The page's text (and optional PDF page images), shared by read-ahead and send(). */
+  readPage(conv, page, opts = {}) {
+    const key = `${page.url}|${opts.pdfVision ? 1 : 0}|${(opts.skipPages ?? []).join(",")}|${opts.skipText ? 1 : 0}`;
+    if (conv.pageText?.key !== key) {
       const promise = Promise.resolve()
-        .then(() => page.getText())
+        .then(() => page.getText(opts))
         .catch(e => {
           debug("could not read the page:", e);
           return null;
         });
-      conv.pageText = { url: page.url, promise };
+      conv.pageText = { url: page.url, key, promise };
     }
     return conv.pageText.promise;
   },
 
-  /** The shortcut opened the panel: read a PDF while the user types (that
-   * can take a second). A web page is read when the question is sent, so the
-   * agent gets it as it is then. */
+  /** The shortcut opened the panel: read a PDF's text while the user types
+   * (when PDF images are off; with PDF images on, send() reads the viewed
+   * pages once the session's image capability is known). */
   prefetchPage(conv, page) {
-    if (page?.url && page.getText && page.kind === "pdf" && !conv.sentPages.has(page.url)) {
+    const key = page?.kind === "pdf" ? page.url?.split("#")[0] : page?.url;
+    if (
+      key &&
+      page.getText &&
+      page.kind === "pdf" &&
+      !conv.sentPages.has(key) &&
+      !Services.prefs.getBoolPref("uc.agent-sidebar.pdf-vision", false)
+    ) {
       this.readPage(conv, page);
     }
   },
@@ -5952,7 +5982,8 @@ export const AgentService = {
    * was added. Notes it on the user's message.
    */
   pageBlock(conv, page, info, user) {
-    const before = conv.sentPages.get(page.url);
+    const key = page.kind === "pdf" ? page.url.split("#")[0] : page.url;
+    const before = conv.sentPages.get(key);
     let block = null;
     if (!before) {
       block = resourceBlock(page, info);
@@ -6364,9 +6395,10 @@ export const AgentService = {
       // question, so the agent hears what changed on it (replies that loaded,
       // sections the user opened). A PDF does not change: it is read until
       // the session has it, usually ahead, while the user types.
-      const wantsText = () =>
-        page?.url && page.getText && !(page.kind === "pdf" && conv.sentPages.has(page.url));
-      let text = wantsText() ? this.readPage(conv, page) : null;
+      const wantsPdfVision = Services.prefs.getBoolPref("uc.agent-sidebar.pdf-vision", false);
+      const wantsEarlyRead = () =>
+        page?.url && page.getText && page.kind !== "pdf";
+      let text = wantsEarlyRead() ? this.readPage(conv, page) : null;
       conn = await this.ensureSession(conv);
       if (conv.stopRequested) {
         this.endStopped(conv);
@@ -6384,14 +6416,56 @@ export const AgentService = {
         this.endStopped(conv);
         return;
       }
-      if (!text && wantsText()) {
-        text = this.readPage(conv, page); // the session started over
+      const takesImages = !!conn.initResult?.agentCapabilities?.promptCapabilities?.image;
+      const pdfKey = page?.kind === "pdf" ? page.url?.split("#")[0] : page?.url;
+      const wantsPage = () => {
+        if (!page?.url || !page.getText) {
+          return false;
+        }
+        if (page.kind !== "pdf") {
+          return true;
+        }
+        return !conv.sentPages.has(pdfKey) || wantsPdfVision;
+      };
+      if (!text && wantsPage()) {
+        const sentImgs = conv.sentPdfImages.get(pdfKey);
+        text = this.readPage(
+          conv,
+          page,
+          page.kind === "pdf"
+            ? {
+                pdfVision: wantsPdfVision && takesImages,
+                skipPages: sentImgs ? [...sentImgs] : [],
+                skipText: conv.sentPages.has(pdfKey),
+              }
+            : {}
+        );
       }
-      if (
-        attachments.some(file => file.kind === "image") &&
-        !conn.initResult?.agentCapabilities?.promptCapabilities?.image
-      ) {
+      if (attachments.some(file => file.kind === "image") && !takesImages) {
         throw new Error(`${name} does not take images.`);
+      }
+      let notedFallback = false;
+      const noteOnce = msg => {
+        if (!notedFallback) {
+          notedFallback = true;
+          conv.push({ role: "note", text: msg });
+        }
+      };
+      for (const file of attachments) {
+        if (file.kind !== "pdf") {
+          continue;
+        }
+        if (file.wantedImages && !takesImages) {
+          if (!file.text) {
+            throw new Error(`${name} does not take images, and "${file.name}" has no text to send.`);
+          }
+          noteOnce(`${name} does not take images, so only the PDF's text was sent.`);
+        } else if (file.renderFailed) {
+          if (!file.text) {
+            throw new Error(`Could not render "${file.name}" as images, and it has no text to send.`);
+          }
+          noteOnce(`Could not render "${file.name}" as images, so only its text was sent.`);
+        }
       }
       const prompt = [];
       if (!conv.instructed) {
@@ -6404,6 +6478,7 @@ export const AgentService = {
       if (earlier) {
         prompt.push({ type: "text", text: earlier });
       }
+      let newPdfImagePages = null;
       if (text) {
         conv.setStatus("Reading the page…");
         // Stop ends a question that is still reading the page, which can
@@ -6417,8 +6492,51 @@ export const AgentService = {
         }
         if (info?.timedOut) {
           conv.push({ role: "note", text: "The page took too long to read, so the question went without it." });
-        }
-        if (info?.text) {
+        } else if (info?.kind === "pdf") {
+          conv.lastPdfRender = { url: pdfKey, renderedPages: info.renderedPages ?? [] };
+          const hadText = conv.sentPages.has(pdfKey);
+          if (wantsPdfVision && !takesImages) {
+            if (!info.text && !hadText) {
+              throw new Error(`${name} does not take images, and this PDF has no text to send.`);
+            }
+            noteOnce(`${name} does not take images, so only the PDF's text was sent.`);
+          } else if (info.renderFailed) {
+            if (!info.text && !hadText) {
+              throw new Error("Could not render this PDF's pages as images, and it has no text to send.");
+            }
+            noteOnce("Could not render the PDF's pages as images, so only its text was sent.");
+          } else if (!info.text && !hadText && !(info.images?.length)) {
+            throw new Error("This PDF has no text (a scan?). Turn on PDF images to send its pages as images.");
+          }
+          const block = info.text && !hadText ? this.pageBlock(conv, page, info, user) : null;
+          if (block) {
+            prompt.push(block);
+          }
+          const pdfImages = takesImages && !info.renderFailed && Array.isArray(info.images) ? info.images : [];
+          if (pdfImages.length) {
+            const nums = pdfImages.map(img => img.page);
+            newPdfImagePages = { url: pdfKey, pages: nums };
+            if (!block) {
+              prompt.push({
+                type: "text",
+                text: `<page url="${pdfKey}" pages="${nums.join(",")}">Rendered PDF page images follow.</page>`,
+              });
+            }
+            for (const img of pdfImages) {
+              prompt.push({ type: "image", mimeType: img.mimeType, data: img.data });
+            }
+            user.attached = {
+              kind: "pdf",
+              truncated: !!(block && info.truncated),
+              update: hadText,
+              imagePages: nums,
+            };
+            conv.touch(user);
+          }
+          if (info.text && !hadText) {
+            seen = { url: pdfKey, kind: info.kind, text: info.text, links: info.links };
+          }
+        } else if (info?.text) {
           const block = this.pageBlock(conv, page, info, user);
           if (block) {
             prompt.push(block);
@@ -6426,7 +6544,7 @@ export const AgentService = {
           seen = { url: page.url, kind: info.kind, text: info.text, links: info.links };
         }
       }
-      prompt.push(...attachments.map(attachmentBlock));
+      prompt.push(...attachments.flatMap(file => attachmentBlocks(file, { allowImages: takesImages && !file.renderFailed })));
       if (handBack) {
         prompt.push({ type: "text", text: handBackNote(handBack) });
       }
@@ -6462,7 +6580,19 @@ export const AgentService = {
       if (seen) {
         conv.sentPages.set(seen.url, { kind: seen.kind, text: seen.text });
       }
-      user.after = { sentPages: new Map(conv.sentPages), instructed: true, instructedBy: conv.instructedBy };
+      if (newPdfImagePages) {
+        const set = conv.sentPdfImages.get(newPdfImagePages.url) ?? new Set();
+        for (const p of newPdfImagePages.pages) {
+          set.add(p);
+        }
+        conv.sentPdfImages.set(newPdfImagePages.url, set);
+      }
+      user.after = {
+        sentPages: new Map(conv.sentPages),
+        sentPdfImages: new Map([...conv.sentPdfImages].map(([u, s]) => [u, new Set(s)])),
+        instructed: true,
+        instructedBy: conv.instructedBy,
+      };
       for (const steered of conv.turnSteers) {
         steered.after = user.after;
       }
@@ -6747,7 +6877,13 @@ export const AgentService = {
         seen = { url: page.url, kind: info.kind, text: info.text, links: info.links };
       }
     }
-    prompt.push(...attachments.map(attachmentBlock));
+    prompt.push(
+      ...attachments.flatMap(file =>
+        attachmentBlocks(file, {
+          allowImages: !!conv.conn?.initResult?.agentCapabilities?.promptCapabilities?.image && !file.renderFailed,
+        })
+      )
+    );
     if (handBack) {
       prompt.push({ type: "text", text: handBackNote(handBack) });
     }
@@ -6933,6 +7069,7 @@ export const AgentService = {
     }
     conv.pageText = null;
     conv.sentPages.clear();
+    conv.sentPdfImages.clear();
     conv.stopped = false;
     conv.interrupted = false;
     conv.emit({ type: "reset" });

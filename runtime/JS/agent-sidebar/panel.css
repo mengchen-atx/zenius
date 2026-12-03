@@ -1948,7 +1948,31 @@ body.dragging::after {
 }
 
 #bar-start {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+}
+
+#pdf-vision {
   flex: none;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 1px 6px;
+  font-size: 11.5px;
+  line-height: 18px;
+  background: var(--seg-bg);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+#pdf-vision:hover {
+  color: var(--fg);
+}
+
+#pdf-vision[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent-text) 14%, var(--box-bg));
+  border-color: color-mix(in srgb, var(--accent-text) 42%, transparent);
+  color: var(--accent-text);
+  font-weight: 600;
 }
 
 #bar-end {
@@ -2449,6 +2473,11 @@ body.dragging::after {
     padding: 1px 4px;
     font-size: 12px;
   }
+
+  #pdf-vision {
+    padding: 1px 6px;
+    font-size: 11.5px;
+  }
 }
 
 [hidden] {
@@ -2461,6 +2490,7 @@ body.dragging::after {
    sidebar can still do. */
 :root[data-external="true"] #input,
 :root[data-external="true"] #attach,
+:root[data-external="true"] #pdf-vision,
 :root[data-external="true"] #pickers,
 :root[data-external="true"] #send,
 :root[data-external="true"] #stop,

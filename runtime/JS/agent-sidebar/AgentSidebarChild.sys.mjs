@@ -17,6 +17,13 @@ const PDF_BATCH = 8;
 // How long pdf.js gets to open a PDF. The parent stops waiting sooner
 // (pageOf); this only ends the wait here.
 const PDF_OPEN_MS = 30000;
+// Bounds per send when PDF images are on (uc.agent-sidebar.pdf-vision): at
+// most 4 pages around the viewed page, scaled to at most 1400 px on the long
+// edge, each JPEG at most 900 KB, and at most 3 MB across the send.
+export const MAX_PDF_IMAGE_PAGES = 4;
+export const MAX_PDF_IMAGE_EDGE = 1400;
+export const MAX_PDF_IMAGE_BYTES = 900 * 1024;
+export const MAX_PDF_TOTAL_BYTES = 3 * 1024 * 1024;
 // The parts of a page that belong to the site rather than to the page: its
 // navigation, and the header and footer of the whole page. The header and
 // footer of an article or section stay (#isSitePart).
@@ -126,10 +133,10 @@ export class AgentSidebarChild extends JSWindowActorChild {
   }
 
   /**
-   * @param {{maxChars?: number, kind?: "html"|"pdf"}} options  kind: what the
-   *   parent saw the document as (pageOf)
+   * @param {{maxChars?: number, kind?: "html"|"pdf", pdfVision?: boolean, skipPages?: number[], skipText?: boolean, failRender?: boolean}} options
+   *   kind: what the parent saw the document as (pageOf)
    */
-  async #pageText({ maxChars = 120000, kind = "html" }) {
+  async #pageText({ maxChars = 120000, kind = "html", pdfVision = false, skipPages = [], skipText = false, failRender = false }) {
     const win = this.contentWindow;
     if (!win || !this.document) {
       return null;
@@ -140,7 +147,13 @@ export class AgentSidebarChild extends JSWindowActorChild {
     if (kind === "pdf" && this.document.contentType === "application/pdf") {
       const viewer = Cu.waiveXrays(win).PDFViewerApplication;
       if (viewer) {
-        return this.#pdfText(viewer, maxChars);
+        return this.#pdfText(win, viewer, {
+          maxChars,
+          pdfVision: !!pdfVision,
+          skipPages: Array.isArray(skipPages) ? skipPages : [],
+          skipText: !!skipText,
+          failRender: !!failRender,
+        });
       }
     }
     return this.#htmlText(maxChars);
@@ -163,7 +176,7 @@ export class AgentSidebarChild extends JSWindowActorChild {
     }
   }
 
-  async #pdfText(viewer, maxChars) {
+  async #pdfText(win, viewer, { maxChars, pdfVision = false, skipPages = [], skipText = false, failRender = false }) {
     const opened = await Promise.race([
       Promise.resolve(viewer.initializedPromise).then(() => true),
       new Promise(resolve => setTimeout(() => resolve(false), PDF_OPEN_MS)),
@@ -175,27 +188,109 @@ export class AgentSidebarChild extends JSWindowActorChild {
     const pages = pdf.numPages;
     let text = "";
     let pagesRead = 0;
-    for (let first = 1; first <= pages && text.length < maxChars; first += PDF_BATCH) {
-      const numbers = [];
-      for (let n = first; n < first + PDF_BATCH && n <= pages; n++) {
-        numbers.push(n);
+    let foundText = false;
+    if (!skipText) {
+      for (let first = 1; first <= pages && text.length < maxChars; first += PDF_BATCH) {
+        const numbers = [];
+        for (let n = first; n < first + PDF_BATCH && n <= pages; n++) {
+          numbers.push(n);
+        }
+        const batch = await Promise.all(numbers.map(n => this.#pdfPageText(pdf, n)));
+        for (const pageText of batch) {
+          if (text.length >= maxChars) {
+            break;
+          }
+          pagesRead++;
+          if (pageText) {
+            foundText = true;
+          }
+          text += `\n\n[page ${pagesRead}]\n${pageText}`;
+        }
       }
-      const batch = await Promise.all(numbers.map(n => this.#pdfPageText(pdf, n)));
-      for (const pageText of batch) {
-        if (text.length >= maxChars) {
+    }
+    let images = [];
+    const renderedPages = [];
+    let renderFailed = false;
+    if (pdfVision && pages > 0) {
+      const current = Math.max(1, Math.min(pages, Number(viewer.page) || 1));
+      const windowPages =
+        pages <= MAX_PDF_IMAGE_PAGES
+          ? Array.from({ length: pages }, (_, i) => i + 1)
+          : [...new Set([current - 1, current, current + 1, current + 2].filter(n => n >= 1 && n <= pages))].sort((a, b) => a - b);
+      const skip = new Set(skipPages.map(Number));
+      const targets = windowPages.filter(n => !skip.has(n)).slice(0, MAX_PDF_IMAGE_PAGES);
+      let totalBytes = 0;
+      for (const n of targets) {
+        if (failRender) {
+          renderFailed = true;
+          images = [];
           break;
         }
-        pagesRead++;
-        text += `\n\n[page ${pagesRead}]\n${pageText}`;
+        const img = await this.#pdfPageImage(win, pdf, n);
+        if (!img) {
+          renderFailed = true;
+          images = [];
+          break;
+        }
+        if (totalBytes + img.bytes > MAX_PDF_TOTAL_BYTES) {
+          break;
+        }
+        totalBytes += img.bytes;
+        renderedPages.push(n);
+        images.push({ page: img.page, mimeType: img.mimeType, data: img.data });
       }
     }
     return {
       kind: "pdf",
-      text: text.trim().slice(0, maxChars),
+      text: foundText ? text.trim().slice(0, maxChars) : "",
       pages,
       pagesRead,
-      truncated: text.length > maxChars || pagesRead < pages,
+      images,
+      renderedPages,
+      renderFailed,
+      truncated: !skipText && foundText && (text.length > maxChars || pagesRead < pages),
     };
+  }
+
+  async #pdfPageImage(win, pdf, number) {
+    let page = null;
+    try {
+      page = Cu.waiveXrays(await pdf.getPage(number));
+      const unscaled = Cu.waiveXrays(page.getViewport(Cu.cloneInto({ scale: 1 }, win)));
+      const scale = Math.min(2, MAX_PDF_IMAGE_EDGE / Math.max(unscaled.width || 1, unscaled.height || 1));
+      const viewport = Cu.waiveXrays(page.getViewport(Cu.cloneInto({ scale }, win)));
+      const canvas = this.document.createElementNS("http://www.w3.org/1999/xhtml", "canvas");
+      canvas.width = Math.max(1, Math.round(viewport.width));
+      canvas.height = Math.max(1, Math.round(viewport.height));
+      const ctx = canvas.getContext("2d", { alpha: false });
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const renderArgs = new win.Object();
+      const waivedArgs = Cu.waiveXrays(renderArgs);
+      waivedArgs.canvasContext = Cu.waiveXrays(ctx);
+      waivedArgs.viewport = viewport;
+      await Promise.resolve(Cu.waiveXrays(page.render(waivedArgs)).promise);
+      for (const quality of [0.82, 0.65, 0.5]) {
+        const dataUrl = canvas.toDataURL("image/jpeg", quality);
+        const comma = dataUrl.indexOf(",");
+        if (comma <= 0) {
+          return null;
+        }
+        const data = dataUrl.slice(comma + 1);
+        const bytes = Math.floor((data.length * 3) / 4);
+        if (bytes <= MAX_PDF_IMAGE_BYTES) {
+          return { page: number, mimeType: "image/jpeg", data, bytes };
+        }
+      }
+      return null;
+    } catch (e) {
+      console.error("[agent-sidebar] could not render PDF page", number, e);
+      return null;
+    } finally {
+      try {
+        page?.cleanup?.();
+      } catch {}
+    }
   }
 
   async #pdfPageText(pdf, number) {
