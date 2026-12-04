@@ -2841,6 +2841,129 @@ test("a steer while the agent waits for the user after its hand-off, with Claude
   assert.deepEqual(out.end, { said: true, marks: [[waiting, "stopped"], [waiting, "done"]], card: { shown: false, whole: false, after: false }, owner: "agent" }, JSON.stringify(out.end));
 });
 
+// Issue 11: an agent whose turn ended with its hand-off (no wait called, or
+// its last ran out) heard nothing of Resume agent until the user wrote.
+const RESUMED_NOTE = "<zenius-note>\nThe user pressed Resume agent in Zen: the task you handed them is yours again. Go on with it.\n</zenius-note>";
+
+test("Resume agent after a hand-off that ended the agent's turn (issue 11): the sidebar gives the agent a turn of its own, whose prompt is zenius's note alone, in a user message the chat doesn't show, under the line a send that gives the task back shows; the agent goes on, and the saved task keeps the message hidden", async () => {
+  await useMock();
+  const out = await chrome(`
+    const g = win.ucAgentSidebar;
+    const AS = g.AgentService;
+    await S.openPanel();
+    const doc = S.panelDoc();
+    const { startWorkChat } = ChromeUtils.importESModule("chrome://userscripts/content/agent-sidebar/AgentSidebar.sys.mjs");
+    const uid = await startWorkChat(win, { text: "SCENARIO:handoff-ends", source: "new" });
+    const conv = AS.tasks.get(uid);
+    const res = { space: null };
+    let rec = null;
+    let back = null;
+    const said = text => conv.messages.some(m => m.role === "assistant" && m.text.includes(text));
+    const users = () => conv.messages.filter(m => m.role === "user");
+    const shown = () => [...doc.querySelectorAll("#messages .msg.user")].map(el => el.querySelector(".text")?.textContent ?? "");
+    try {
+      g.showTask(conv);
+      await S.until(() => AS.zenRecord(conv)?.ownership === "agentDelegatedToUser" && !conv.busy && said("press Resume agent in Zen"), 60000);
+      rec = AS.zenRecord(conv);
+      res.space = rec.id;
+      await S.sleep(500);
+      res.held = { users: users().length, busy: conv.busy, inUse: AS.inUse(conv), shown: shown() };
+      // The user signs in and presses the card's Resume agent.
+      const resume = doc.getElementById("handoff-resume");
+      res.button = !!resume && !resume.hidden;
+      resume.click();
+      await S.until(() => !conv.busy && said("Thanks, I'm in."), 30000);
+      await S.sleep(300);
+      const prompt = users().at(-1);
+      res.agent = AS.agentName(conv);
+      res.after = {
+        users: users().length,
+        hidden: prompt.hidden === true,
+        text: prompt.text,
+        next: conv.messages[conv.messages.indexOf(prompt) + 1]?.text ?? null,
+        read: conv.messages.find(m => m.role === "tool" && m.zen === "read_page")?.status ?? null,
+        owner: AS.zenRecord(conv)?.ownership ?? null,
+        shown: shown(),
+        card: !doc.getElementById("handoff").hidden,
+      };
+      // The tasks file keeps it hidden, and so does the task restored from it,
+      // which the panel then draws as it drew this one.
+      await AS.saveTasks();
+      const data = await IOUtils.readJSON(AS.tasksPath());
+      const saved = data.tasks.find(t => t.uid === uid);
+      res.saved = saved.messages.filter(m => m.role === "user").map(m => m.hidden === true);
+      back = AS.restoreTask(JSON.parse(JSON.stringify({ ...saved, uid: "restored-" + uid, zen: null })));
+      res.restored = back.messages.filter(m => m.role === "user").map(m => m.hidden === true);
+    } finally {
+      if (back) AS.forget(back);
+      AS.cancel(conv);
+      await S.until(() => !conv.busy, 10000).catch(() => {});
+      AS.removeTask(conv);
+      if (rec && rec.ownership !== "agent") ctx.spaces.setOwnership(rec, "agent", { source: "user" });
+      g.setMode("chat");
+    }
+    return res;
+  `);
+  if (out.space) {
+    await h.call("spaces.finish", { space: out.space, keep: [] }).catch(() => {});
+  }
+  assert.ok(out.after, JSON.stringify(out));
+  assert.deepEqual(out.held, { users: 1, busy: false, inUse: false, shown: ["SCENARIO:handoff-ends"] }, "the agent's turn ended with its hand-off: no wait runs");
+  assert.equal(out.button, true, "the card has Resume agent");
+  assert.deepEqual(
+    out.after,
+    { users: 2, hidden: true, text: RESUMED_NOTE, next: `You gave the task back to ${iso(out.agent)}.`, read: "completed", owner: "agent", shown: ["SCENARIO:handoff-ends"], card: false },
+    JSON.stringify(out.after)
+  );
+  assert.equal(promptWith("The user pressed Resume agent in Zen:")?.text, RESUMED_NOTE, "the turn's prompt is zenius's note alone");
+  assert.deepEqual(out.saved, [false, true], "the tasks file keeps the message hidden");
+  assert.deepEqual(out.restored, [false, true], "and so does the task restored from it");
+});
+
+test("after the user's Stop, zenius's Resume agent on the agent's hand-off starts no turn: the press only gives the task back", async () => {
+  await useMock();
+  const out = await chrome(`
+    const g = win.ucAgentSidebar;
+    const AS = g.AgentService;
+    await S.openPanel();
+    const doc = S.panelDoc();
+    const { startWorkChat } = ChromeUtils.importESModule("chrome://userscripts/content/agent-sidebar/AgentSidebar.sys.mjs");
+    const uid = await startWorkChat(win, { text: "SCENARIO:trip", source: "new" });
+    const conv = AS.tasks.get(uid);
+    const res = { space: null };
+    let rec = null;
+    const wait = () => conv.messages.find(m => m.role === "tool" && m.zen === "wait");
+    try {
+      g.showTask(conv);
+      await S.until(() => AS.zenRecord(conv)?.ownership === "agentDelegatedToUser" && wait()?.status === "in_progress", 60000);
+      rec = AS.zenRecord(conv);
+      res.space = rec.id;
+      // The panel's Stop while the agent waits for the user.
+      AS.cancel(conv);
+      await S.until(() => !conv.busy, 10000);
+      res.stopped = { stopped: conv.stopped, held: AS.isHeld(conv) };
+      const n = conv.messages.length;
+      // zenius's own Resume agent (its pill's, its tasks panel's).
+      await AS.zeniusUI().handBackByUser(rec);
+      await S.until(() => AS.zenRecord(conv)?.ownership === "agent", 10000);
+      await S.sleep(1500);
+      res.after = { busy: conv.busy, added: conv.messages.slice(n).map(m => m.role), owner: AS.zenRecord(conv)?.ownership ?? null };
+    } finally {
+      AS.cancel(conv);
+      await S.until(() => !conv.busy, 10000).catch(() => {});
+      AS.removeTask(conv);
+      if (rec && rec.ownership !== "agent") ctx.spaces.setOwnership(rec, "agent", { source: "user" });
+      g.setMode("chat");
+    }
+    return res;
+  `);
+  if (out.space) {
+    await h.call("spaces.finish", { space: out.space, keep: [] }).catch(() => {});
+  }
+  assert.deepEqual(out.stopped, { stopped: true, held: "handoff" }, JSON.stringify(out));
+  assert.deepEqual(out.after, { busy: false, added: [], owner: "agent" }, JSON.stringify(out.after));
+});
+
 test("Claude Code's own words on a call (harnessWords): the moved and MCP-interrupted ones count only on an MCP call, the only calls Claude Code says them of, so a fetched page's summary can't keep its session in use; the others on any tool", async () => {
   const out = await chrome(`
     const { harnessWords } = ChromeUtils.importESModule("chrome://userscripts/content/agent-sidebar/AgentService.sys.mjs");

@@ -837,7 +837,8 @@ class UiController {
    * client waits. The agent sidebar's hand-off card has the same line.
    *
    * Null for a page's permission prompt and any other state, for a Work
-   * chat's task (its agent hears its Resume through the sidebar), and with
+   * chat's task (its agent hears its Resume through the sidebar, in a turn
+   * the sidebar starts if its last had ended: goOnAfterResume), and with
    * no sidebar to say which a task is.
    *
    * @param {object} rec
@@ -2653,6 +2654,12 @@ class UiController {
    * hand it back as it is. The agent's own way back (the core's takeOver)
    * leaves them be, since a mark the user makes then stops it at the
    * core's last check.
+   *
+   * The press ends the tasks panel's Pause too (pauseByUser), as the
+   * panel's Resume does: Resume agent is the user's word that the agent
+   * goes on, and a pause left behind would hold every call it makes, with
+   * nothing on the page to say why (issue 11). The agent's own way back
+   * keeps that pause, which only the user ends.
    */
   #handBack(rec) {
     const ui = this.#ui(rec.id);
@@ -2661,9 +2668,14 @@ class UiController {
     return this.#beforeAgentRuns(
       rec,
       now => {
+        this.#userPaused.delete(now.id);
         if (now.ownership === "agentDelegatedToUser") {
           this.service.spaces.setOwnership(now, "agent", { source: "user" });
         }
+        if (now.ownership === "agent") {
+          this.service.spaces.setPaused(now, !!this.takeover.promptState(now.id));
+        }
+        this.#refreshBadge(now);
       },
       { handBack: true }
     ).finally(() => {

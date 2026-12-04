@@ -67,7 +67,13 @@ Prompts are answered according to a keyword in the prompt text:
               the foreground (CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0): the steer
               interrupts the wait with Claude Code's words (MESSAGE_ENDED)
               while the server's wait goes on, and inside the same turn the agent
-              answers, waits again, and goes on once the user resumes it
+              answers, waits again, and goes on once the user resumes it.
+              handoff-ends hands off and ends its turn with no wait
+              running. The turn the sidebar starts when the user then
+              presses Resume agent (AgentService.goOnAfterResume) runs
+              "resumed", a read_page and a message: its prompt is zenius's
+              note, found by the note's first words, which the agent's
+              instructions don't hold
   BASHSTEP    (the sidebar) a Bash call with a description, as Claude Code
               reports `zenius nodejs` before the MCP server
   ECHOTASK:<name>  (the sidebar) a shell call that only echoes
@@ -346,6 +352,19 @@ SCENARIOS = {
         ("ends", "wait", {"user": True, "seconds": 600}),
         ("answer", "Your work account: the one you use for the office. Sign in with it, then press Resume agent."),
         ("tool", "wait", {"user": True, "seconds": 600}),
+        ("say", "Thanks, I'm in."),
+    ],
+    # The hand-off as an agent's turn ends without a wait running: it never
+    # called one, or its last ran out (issue 11). zenius's note when the
+    # user presses Resume agent then starts "resumed".
+    "handoff-ends": [
+        ("say", "I'll look at your saved trips first."),
+        ("tool", "open", {"url": f"{WWW}/signin.html", "task": "Trip planner"}),
+        ("tool", "hand_off", {"message": "Sign in to Accounts so I can see your saved trips.", "reason": "sign_in"}),
+        ("say", "Sign in to Accounts in the Trip planner tab, then press Resume agent in Zen."),
+    ],
+    "resumed": [
+        ("tool", "read_page", {}),
         ("say", "Thanks, I'm in."),
     ],
     "prices": [
@@ -1003,6 +1022,8 @@ def prompt(request):
         ), size=20)
     elif "DOCUMENT" in text:
         say(session, DOCUMENT, size=20)
+    elif "The user pressed Resume agent in Zen:" in text:
+        stop = run_scenario(session, "resumed")
     elif "SCENARIO:" in text:
         name = text.split("SCENARIO:", 1)[1].split()[0].strip(" .")
         stop = run_scenario(session, name)

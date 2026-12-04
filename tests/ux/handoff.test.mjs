@@ -1160,6 +1160,68 @@ test("the panel's Pause: once the user typed a secret meanwhile, the row says it
   });
 });
 
+// The task's state as the core and the tasks panel hold it.
+const STATE = `const state = () => ({ ownership: rec.ownership, paused: !!rec.paused, row: UI.tasks().find(r => r.id === rec.id)?.paused ?? null });`;
+
+test("the panel's Pause ends at the user's Resume agent: a task paused, then handed off, runs again at the card's press, with no Pause left in the panel", async () => {
+  const out = await h.chrome(`${P} ${STATE}
+    try {
+      await showTask();
+      UI.pauseByUser(rec);
+      handOff("Log in to continue");
+      await until(() => pill());
+      const res = { held: state() };
+      await press(pill(), "Resume agent");
+      await until(() => rec.ownership === "agent");
+      res.back = state();
+      return res;
+    } finally {
+      UI.resumeByUser(rec);
+      await cleanUp();
+    }
+  `);
+  assert.deepEqual(out, {
+    held: { ownership: "agentDelegatedToUser", paused: true, row: true },
+    back: { ownership: "agent", paused: false, row: false },
+  });
+});
+
+test("the panel's Pause outlasts the agent's own way back (the core's takeOver): only the user ends it, with the panel's Resume", async () => {
+  try {
+    const held = await h.chrome(`${P} ${STATE}
+      try {
+        await showTask();
+        UI.pauseByUser(rec);
+        handOff("Log in to continue");
+        await until(() => pill());
+        return state();
+      } finally {
+        ear.disconnect();
+      }
+    `);
+    const back = await h.call("spaces.takeOver", { space });
+    const out = await h.chrome(`${P} ${STATE}
+      try {
+        const res = { back: state() };
+        await UI.resumeByUser(rec);
+        await until(() => !rec.paused);
+        res.resumed = state();
+        return res;
+      } finally {
+        ear.disconnect();
+      }
+    `);
+    assert.equal(back.ownership, "agent");
+    assert.deepEqual({ held, ...out }, {
+      held: { ownership: "agentDelegatedToUser", paused: true, row: true },
+      back: { ownership: "agent", paused: true, row: true },
+      resumed: { ownership: "agent", paused: false, row: false },
+    });
+  } finally {
+    await h.chrome(`${P} UI.resumeByUser(rec); await cleanUp(); return true;`);
+  }
+});
+
 test("the tasks panel's line under a held row sets Resume agent like the row's button: once the user typed a password there, in the button's ink, bold, the words around it dimmed as before", async () => {
   const out = await h.chrome(`${P}
     // The strip names the one task that waits and goes straight to it: All

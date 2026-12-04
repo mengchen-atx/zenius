@@ -468,7 +468,8 @@ tests in the same commit.
       agent. If it doesn't go on, tell Claude Code in zenius-eval.", since
       a wait doesn't say that the agent's host wakes it when the wait ends
       (issue #5). It follows a wait as it comes and goes. A Work chat's
-      card has none: its agent hears its Resume through the sidebar;
+      card has none: its agent hears its Resume through the sidebar, in a
+      turn of its own if its last had ended (below);
     - "This step shows a secret" (`#handoff-secret`), the user's own mark
       of the step as a secret one when the agent didn't mark it, as on
       zenius's pill (`ZeniusUI.secretToggle`; `AgentService.markSecret`
@@ -511,6 +512,24 @@ tests in the same commit.
     harness may end it early for the user's message, or move it to the
     background. A page's permission prompt holds the task too, but shows
     no card: answering the prompt ends that hold.
+
+    **Resume agent lets a Work chat's agent go on** (issue 11). An agent
+    in a turn hears the press through its wait for the user, or at its
+    next call. One whose turn had ended, its last wait over or never
+    called, heard nothing until the user wrote. Now the press, on the
+    card, zenius's pill or its tasks panel, gives it a turn
+    (`AgentService.goOnAfterResume`, when zenius's `spaceChanged` says the
+    user gave back the agent's hand-off). Its prompt is zenius's note
+    (`resumedNote`): the user pressed Resume agent, the task is the
+    agent's again, and what the hand back changed, in the words of a
+    send's note. It goes as a user message the chat doesn't show
+    (`hidden`, which the tasks file keeps, and which a new session's
+    thread gives as zenius's note, not the user's words), and the chat
+    shows "You gave the task back to <agent>.", as a send that gives a
+    task back does. No such turn after the user's Stop, an error or Zen's
+    quit, while a message of the user's is queued, while the agent works
+    on its own or Claude Code may still run a call it moved, or in a
+    remote task that ended.
 
   While zenius reports a Take over refused ("Can't take over this page"),
   the card hides Take over: zenius's card on the page holds the choices,

@@ -138,9 +138,10 @@ is safe and plain to read:
 
 Tabs are `p1`, `p2` and so on, as in a script. A click that opens a tab makes
 that tab the current one. `wait` gives a page condition 10 s, at most 50.
-With `user: true` it waits 50 s unless given `seconds` (at most 600). If the
-user hasn't pressed Resume agent by then, it says so, not as a failure, and
-the agent calls it again.
+With `user: true` it waits 50 s unless given `seconds` (at most 600, and
+never past the client's tool timeout less 10 s, as for `script`). If the user
+hasn't pressed Resume agent by then, it says so, not as a failure, and the
+agent calls it again.
 
 ## Downloads
 

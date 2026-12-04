@@ -1103,7 +1103,7 @@ const TOOLS: Tool[] = [
         load: { type: "string", enum: ["load", "domcontentloaded", "networkidle"], description: "A load state to wait for." },
         downloads: { type: "boolean", description: "Wait until the task's downloads that are still running finish or fail." },
         seconds: { type: "number", description: `Wait this long, at most ${WAIT_MAX_S} s; or, with the others, the most to wait (${WAIT_DEFAULT_S} s if left out).` },
-        user: { type: "boolean", description: `Wait until the user hands the task back after hand_off: ${WAIT_USER_DEFAULT_S} s, or seconds (at most ${WAIT_USER_MAX_S}); wait again if they need longer.` },
+        user: { type: "boolean", description: `Wait until the user hands the task back after hand_off: ${WAIT_USER_DEFAULT_S} s, or seconds (at most ${WAIT_USER_MAX_S}, and never past your client's tool timeout less ${CALL_MARGIN_S} s); wait again if they need longer.` },
         page: PAGE_PARAM,
       },
     },

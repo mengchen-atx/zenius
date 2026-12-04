@@ -1052,17 +1052,43 @@ function promptText(question, selection) {
  */
 export function handBackNote(back) {
   const where = back.site ? `${back.page} (${back.site})` : back.page;
-  const reloaded = back.notes?.reloaded ?? [];
-  const blanked = back.notes?.blanked ?? [];
   const lines = [
     `The user had taken over this task's pages and gave them back to you with this message. They are watching ${where}: go on there.`,
+    ...handBackLines(back.notes),
+  ];
+  return `<zenius-note>\n${lines.join("\n")}\n</zenius-note>`;
+}
+
+/**
+ * What the hand back changed, in zenius's wait's words (the core's
+ * takeHandBackNotes).
+ *
+ * @param {{reloaded?: string[], blanked?: string[], focusEmulationOff?: boolean}} [notes]
+ * @returns {string[]}
+ */
+function handBackLines(notes) {
+  const reloaded = notes?.reloaded ?? [];
+  const blanked = notes?.blanked ?? [];
+  return [
     ...(reloaded.length ? [`zenius loaded ${reloaded.join(", ")} afresh while the user had the task: read ${reloaded.length === 1 ? "it" : "them"} again before using refs.`] : []),
     ...(blanked.length
       ? [`zenius cleared ${blanked.join(", ")}, which showed the user a secret: ${blanked.length === 1 ? "it shows" : "they show"} about:blank now. Don't go back to that page; ask the user for anything you need from it.`]
       : []),
-    // The user's hold turned it off (the core's takeHandBackNotes).
-    ...(back.notes?.focusEmulationOff ? ["Focus emulation is off again: call emulate_focus if a page still needs it."] : []),
+    // The user's hold turned it off.
+    ...(notes?.focusEmulationOff ? ["Focus emulation is off again: call emulate_focus if a page still needs it."] : []),
   ];
+}
+
+/**
+ * What a Work chat's agent hears when the user's Resume agent gives back the
+ * task it handed them while no turn of its ran (AgentService.goOnAfterResume):
+ * zenius's word, not the user's, with what the hand back changed.
+ *
+ * @param {{reloaded?: string[], blanked?: string[], focusEmulationOff?: boolean}} [notes]
+ * @returns {string}
+ */
+export function resumedNote(notes) {
+  const lines = ["The user pressed Resume agent in Zen: the task you handed them is yours again. Go on with it.", ...handBackLines(notes)];
   return `<zenius-note>\n${lines.join("\n")}\n</zenius-note>`;
 }
 
@@ -2266,7 +2292,11 @@ export function editPlan(messages, i, { lineage, thoughts = false }) {
     const m = messages[j];
     switch (m.role) {
       case "user":
-        said++;
+        // zenius's own prompt after Resume agent (goOnAfterResume) isn't on
+        // screen to count.
+        if (!m.hidden) {
+          said++;
+        }
         lossy = true;
         finishedSince = false;
         continue;
@@ -2861,6 +2891,8 @@ function serializeMessage(m) {
         attached: m.attached ?? null,
         source: m.source ?? null,
         after: m.after ? { instructed: m.after.instructed, instructedBy: m.after.instructedBy } : null,
+        // zenius's own prompt in the user's place (goOnAfterResume).
+        ...(m.hidden ? { hidden: true } : {}),
       };
     case "assistant":
       return {
@@ -3111,7 +3143,9 @@ function earlierChat(conv, upTo) {
     if (m === upTo) {
       break;
     }
-    if (m.role === "user") {
+    if (m.role === "user" && m.hidden) {
+      parts.push(m.text);
+    } else if (m.role === "user") {
       const on = m.page?.url ? ` (about ${m.page.title ? `"${oneLine(m.page.title, 80)}", ` : ""}${m.page.url})` : "";
       parts.push(`The user${on}:\n${m.selection ? `${quoteLines(m.selection)}\n\n` : ""}${m.text}`);
     } else if (m.role === "assistant" && m.text.trim()) {
@@ -4994,6 +5028,51 @@ export const AgentService = {
   },
 
   /**
+   * The user's Resume agent gave back the task the chat's agent handed them
+   * (onZenEvent). An agent in a turn hears it through its wait for the user,
+   * or at its next call. One whose turn had ended, its last wait over or
+   * never called, heard nothing until the user wrote (issue 11): it gets a
+   * turn of its own now, so Resume agent means the same either way. The
+   * turn's prompt is zenius's note (resumedNote), in a message of the user's
+   * that the chat doesn't show; the chat says what the press did, in the
+   * words of a send that gives a task back (handBackChatNote). Never after
+   * the user's Stop, an error or Zen's quit, which a press doesn't undo, nor
+   * while a message of theirs waits to go, nor in a remote task that ended:
+   * its caller gives it no more turns, so neither does the press.
+   *
+   * @param {Conversation} conv
+   */
+  goOnAfterResume(conv) {
+    const rec = this.zenRecord(conv);
+    const live = (conv.scope?.tasks ?? this.tasks).get(conv.uid) === conv && this.conversations.get(conv.id) === conv;
+    if (
+      !live ||
+      conv.kind !== "work" ||
+      conv.external ||
+      conv.remote?.endedAt ||
+      this.inUse(conv) ||
+      conv.stopped ||
+      conv.interrupted ||
+      conv.queue?.length ||
+      conv.steers?.length ||
+      conv.messages.at(-1)?.role === "error" ||
+      rec?.ownership !== "agent"
+    ) {
+      return;
+    }
+    let notes = null;
+    try {
+      notes = this.zenius().spaces.takeHandBackNotes?.(rec) ?? null;
+    } catch (e) {
+      debug("could not read the hand back's notes:", e.message);
+    }
+    const question = resumedNote(notes);
+    const user = conv.push({ ...userMessage({ question }), hidden: true });
+    conv.push({ role: "note", text: handBackChatNote({}, this.agentName(conv)) });
+    this.send(conv, { question, user }).catch(e => debug("could not go on after Resume agent:", e.message));
+  },
+
+  /**
    * The card's Show tab: the task's page the agent handed over, in `win`, as
    * zenius's tasks panel's Open shows it (ZeniusUI.goToTask).
    *
@@ -5117,6 +5196,10 @@ export const AgentService = {
       }
       if (event === "spaceChanged" && params?.ownership && this.zenRecord(conv)?.id === space) {
         const heldBy = params.ownership === "agentDelegatedToUser" ? (params.source ?? null) : null;
+        // The user's Resume agent ends the agent's own hand-off.
+        if (zen.heldBy === "agent" && params.ownership === "agent" && params.source === "user") {
+          setTimeout(() => this.goOnAfterResume(conv), 0);
+        }
         // Keep control lasts for one hold: a new hold, or its end, asks again.
         if (heldBy !== zen.heldBy) {
           conv.keepControl = false;

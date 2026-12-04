@@ -2378,8 +2378,9 @@ deadline += await ctx.gate();
   - **Take over:** as the prompt's (the core's `userTakeOver`), then
     watches the task.
   - **Resume agent:** as the hold card's: the quiet reload of a page where
-    the user typed a secret, then ownership `agent`. The panel's Resume
-    (after its Pause) waits for the same reload.
+    the user typed a secret, then ownership `agent`, unpaused (a Pause from
+    before the hold ends there too). The panel's Resume (after its Pause)
+    waits for the same reload.
   - **Stop:** ends the task. Ownership becomes `user`: the Space and its
     tabs stay as ordinary ones (keep-alive released), and the agent's calls
     fail with `ZEN_TASK_SPACE_INACTIVE` until it claims the Space again.
@@ -2522,7 +2523,9 @@ deadline += await ctx.gate();
   Resume agent, and `source: "permission"` for permission prompts.
 - **Pauses.** The panel's Pause and a takeover prompt both hold the Space
   through `setPaused`. A prompt that closes leaves a Space the user paused
-  paused.
+  paused. The user's Resume agent ends the panel's Pause with the hold, as
+  the panel's Resume does; the agent's own way back (`spaces.takeOver`)
+  leaves it, for only the user ends it.
 - **Events.** Badges, notices and the panel follow `spaceCreated`,
   `spaceChanged` (`source: "agent"` means the agent's own change, such as
   `handOff`) and `spaceFinished`.
