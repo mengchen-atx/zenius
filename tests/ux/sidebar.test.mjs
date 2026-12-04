@@ -1736,7 +1736,9 @@ const ROW_MENU = `
   const { drawer, row } = V;
   const menu = () => win.document.getElementById("zenius-sidebar-directory-menu");
   const shown = () => menu()?.state === "open";
+  // All tasks: the drawer from Work, since from Chat it lists only Pinned, Needs you and the chats.
   const openDir = async () => {
+    g.setMode("work");
     if (!g.directoryOpen) g.toggleDirectory();
     await S.until(() => g.directoryOpen && !drawer().hidden, 3000);
   };
@@ -4626,11 +4628,14 @@ test("a task another agent drives (a terminal's Claude Code) shows in the direct
     const doc = S.panelDoc();
     const g = win.ucAgentSidebar;
     try {
+      // The tasks' drawer is Work's: from Chat it lists only Pinned, Needs you and the chats.
+      g.setMode("work");
       g.toggleDirectory();
       const drawer = V.drawer();
       await S.until(() => drawer && !drawer.hidden && V.row(uid));
       // Picking a row closes the drawer: each later look opens it again.
       const openDir = async () => {
+        g.setMode("work");
         if (!g.directoryOpen) {
           g.toggleDirectory();
           await S.until(() => g.directoryOpen && !drawer.hidden);
@@ -4918,6 +4923,8 @@ test("end to end, on the core's real feed and the input layer's real steps: a ta
       await S.openPanel();
       const g = win.ucAgentSidebar;
       g.AgentService.syncExternalSoon();
+      // The tasks' drawer is Work's: from Chat it lists only Pinned, Needs you and the chats.
+      g.setMode("work");
       if (!g.directoryOpen) g.toggleDirectory();
       const drawer = V.drawer();
       const read = () => {

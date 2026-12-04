@@ -325,24 +325,35 @@ function modelMaker(choice) {
   return "";
 }
 
+/** agy's Orchestrators ("Orchestrator (Carbon)"): a planner model that hands
+ * its plan to another to carry out, a pair rather than a model. */
+function isOrchestrator(choice) {
+  return /\borchestrator\b/i.test(`${choice?.value || ""} ${choice?.name || ""}`);
+}
+
 /**
  * Only the newest generation of a family's models, which keeps the picker
  * short: with Claude 5.x there, no Claude 4.x. It comes from the agent's own
  * list, so a new generation replaces the old by itself. Each maker's models
  * go by their own newest generation, so Gemini 4 stays beside Claude 5. A
- * model without a version stays, and so does `keep`, the chat's own.
+ * model without a version stays, but not agy's Orchestrators, which the
+ * user doesn't want offered; `keep`, the chat's own, always stays.
  */
 export function newestModels(choices, keep = null) {
+  const models = choices.filter(c => !isOrchestrator(c));
   const newest = new Map();
-  for (const c of choices) {
+  for (const c of models) {
     const g = modelGeneration(c);
     if (g !== null) {
       newest.set(modelMaker(c), Math.max(newest.get(modelMaker(c)) ?? g, g));
     }
   }
   return choices.filter(c => {
+    if (c.value === keep) {
+      return true;
+    }
     const g = modelGeneration(c);
-    return g === null || g === newest.get(modelMaker(c)) || c.value === keep;
+    return models.includes(c) && (g === null || g === newest.get(modelMaker(c)));
   });
 }
 

@@ -810,7 +810,7 @@ function withGemini(gemini, code, arg = {}) {
   );
 }
 
-test("Gemini (agy acp, known by its name) runs on zenius's arguments and a Gemini home of zenius's, whatever config.json says: the user's sign-in copied in, 0600, and a hooks.json that runs web search, its plan, its questions, zenius's docs and a read in the session's folder, asks the sidebar about zenius's tools and refuses every other tool; its instructions come in agy's _meta, with web search and no fetch; the sidebar allows zenius's calls (its docs alone in Chat) and refuses the rest; a slash command reaches it as words", async () => {
+test("Gemini (agy acp, known by its name) runs on zenius's arguments and a Gemini home of zenius's, whatever config.json says: the user's sign-in copied in, 0600, and a hooks.json that runs web search, its plan, its questions, zenius's docs and a read in the session's folder, asks the sidebar about zenius's tools and refuses every other tool; its instructions come in agy's _meta, with web search and no fetch; the sidebar allows zenius's calls (its docs alone in Chat) and refuses the rest; a slash command reaches it as words; its picker lists each maker's newest models, and no Orchestrator but the chat's own", async () => {
   const gemini = geminiAgent("gemini");
   const result = await withGemini(
     gemini,
@@ -837,6 +837,7 @@ test("Gemini (agy acp, known by its name) runs on zenius's arguments and a Gemin
        errors: [chat, work].flatMap(c => c.messages.filter(m => m.role === "error").map(m => m.text)),
        question: chat.messages.filter(m => m.role === "user").at(-1)?.text,
        models: newestModels(model.options.map(o => ({ value: o.value, name: o.name }))).map(c => c.value),
+       ownOrchestrator: newestModels(model.options.map(o => ({ value: o.value, name: o.name })), "gemini-pro-orchestrator").map(c => c.value),
        effort: chat.configOptions.find(o => o.id === "thought_level")?.currentValue,
        modes: { home: await stat(home), folder: await stat(PathUtils.join(home, "antigravity-cli")), config: await stat(PathUtils.join(home, "config")), sign: await stat(PathUtils.join(home, "antigravity-cli", "antigravity-oauth-token")) },
        sign: await IOUtils.readUTF8(PathUtils.join(home, "antigravity-cli", "antigravity-oauth-token")),
@@ -937,8 +938,9 @@ test("Gemini (agy acp, known by its name) runs on zenius's arguments and a Gemin
   assert.ok(slash.startsWith("\u200b/browser open example.com"), JSON.stringify(slash));
   assert.equal(result.question, "/browser open example.com");
 
-  // Each maker's newest models: Gemini 4 beside Claude 5.5; thinking as the effort.
-  assert.deepEqual(result.models, ["gemini-4-neon", "gemini-4-carbon", "gemini-pro-orchestrator", "claude-opus-5-5"]);
+  // Each maker's newest models: Gemini 4 beside Claude 5.5, and no Orchestrator but the chat's own; thinking as the effort.
+  assert.deepEqual(result.models, ["gemini-4-neon", "gemini-4-carbon", "claude-opus-5-5"]);
+  assert.deepEqual(result.ownOrchestrator, ["gemini-4-neon", "gemini-4-carbon", "gemini-pro-orchestrator", "claude-opus-5-5"]);
   assert.equal(result.effort, "high");
 });
 

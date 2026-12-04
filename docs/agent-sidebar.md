@@ -773,7 +773,7 @@ The panel (`panel.html`, its own document, so bare ids):
 | `#needs` | Inside `#to-work`: the tasks that need the user, hidden at 0; its orange is `var(--needs-color)` |
 | `#pickers` > `#pick` > `#pick-model`, `#pick-effort` | The chat's model and its effort ("Opus 5.5 Low", the effort in gray), one button (`aria-expanded` while the picker is open). It opens `#picker`, while the agent answers too: a pick then, of a model or an effort, shows here and is saved at once, with no note, and the running turn keeps its model, as a steer into it does. The session gets the pick when the turn ends, however it ends, before anything queued goes out, so the next answer runs with it (`AgentService.pickModel`, `modelToSession`; claude-agent-acp 0.107.0 would switch the running turn's model, codex-acp 2.6.0 keeps it for its next turn). One the agent refuses then says "Could not change the model", and the label goes back to the session's. There is no `#harness` |
 | `#picker` > `#pick-search`, `#pick-fam`, `#pick-list` | The model picker, an opaque card over the chat that opens upward from the composer. `#pick-search` (role `combobox`) keeps the focus and filters the open family; its `aria-activedescendant` is the active row or effort. `#pick-fam` (role `tablist`) has a `button[role=tab][data-harness]` per family: Claude (Claude Code's models), then GPT (Codex's), then other agents by name. It holds every agent that may run here (`AgentService.harnessAvailable(id)`) and the chat's own. It's hidden while only one family is left, as when the user sets `zenius.agentSidebar.allowCodex` to false. A task keeps its agent, so there the other families are disabled. So they are while the agent answers: another family's model starts a new chat, which would take the answer with it, so its tab says it waits for the answer to end |
-| `#pick-list` > `.pick-row[data-value][data-effort]` | The open family's models, role `option`, of each maker's newest generation only (`newestModels`): the major version in each name, read from the agent's own list, so a new generation replaces the old by itself, and Gemini's family keeps Claude 5 beside Gemini 4. Claude Code's "Default (recommended)" isn't one, since it names no model. A chat on it shows, and checks, the model the agent names for it (the entry's description, "Opus 5.5"), and where the agent names none it runs on the newest generation's first model, the one shown in its place (`concreteModel`, `applyPreferredOptions`). Models without a version come first, then a `.pick-rule`. Each row shows the effort its model runs with: `AgentService.effortFor`, each model's own, in `uc.agent-sidebar.<harness>.efforts`. `aria-selected="true"` and a ✓ mark the chat's model; `.active` is the row the keys or the pointer are on. A click picks the model with its own effort. An agent that hasn't reported its models in this profile has one row, its name, which starts a chat on it. On another family's tab, the sidebar asks that agent for them (`AgentService.learnOptions`), once per agent while Zen runs: a session opened only for that in the chat's folder, with no question, and closed. The rows fill in when they come |
+| `#pick-list` > `.pick-row[data-value][data-effort]` | The open family's models, role `option`, of each maker's newest generation only (`newestModels`): the major version in each name, read from the agent's own list, so a new generation replaces the old by itself, and Gemini's family keeps Claude 5 beside Gemini 4. Claude Code's "Default (recommended)" isn't one, since it names no model. A chat on it shows, and checks, the model the agent names for it (the entry's description, "Opus 5.5"), and where the agent names none it runs on the newest generation's first model, the one shown in its place (`concreteModel`, `applyPreferredOptions`). Models without a version come first, then a `.pick-rule`; agy's Orchestrators ("Orchestrator (Carbon)": a planner model that hands its plan to another) aren't rows, but the chat's own model always is. Each row shows the effort its model runs with: `AgentService.effortFor`, each model's own, in `uc.agent-sidebar.<harness>.efforts`. `aria-selected="true"` and a ✓ mark the chat's model; `.active` is the row the keys or the pointer are on. A click picks the model with its own effort. An agent that hasn't reported its models in this profile has one row, its name, which starts a chat on it. On another family's tab, the sidebar asks that agent for them (`AgentService.learnOptions`), once per agent while Zen runs: a session opened only for that in the chat's folder, with no question, and closed. The rows fill in when they come |
 | `#pick-fly` > `.pick-eff[data-value]` | The efforts the agent offers, in a flyout beside the active row, role `listbox`. It opens when the pointer rests on a row or on → (← closes it). A click, or Enter, picks the row's model with that effort, which becomes the model's own. Esc closes the flyout, then the picker, with the focus back in `#input` |
 | `#stop`, `#send` | One shows at a time |
 | `#earlier` > `#earlier-text`, `#earlier-open` | In the empty Chat view, first: an earlier chat about this page, "Earlier chat about this page, 2 days ago", and Open; `title` is the chat's first question. Hidden when there's none |
@@ -807,7 +807,7 @@ The directory (in browser.xhtml, so prefixed):
 |---|---|
 | `#zenius-sidebar-directory` | Its layer; hidden while closed |
 | `.asb-dir`, `.open`, `data-side="left"\|"right"` | The drawer; the side it comes out on |
-| `.asb-dir-group[data-group="pinned"\|"needs"\|"working"\|"done"]` | Group headings; Pinned's rows have `data-pinned="true"` |
+| `.asb-dir-group[data-group="pinned"\|"needs"\|"working"\|"done"]` | Group headings; Pinned's rows have `data-pinned="true"`. From Chat mode with no query, only Pinned and Needs you: Working, Done and Archived are Work's, and a search's. With nothing to list there, `.asb-dir-empty` says "No chats yet. Ask about a page, or start a task with + New task." |
 | `button.asb-dir-group.asb-dir-archived[data-group="archived"][aria-expanded]` > `.asb-dir-chevron`, `.asb-dir-label`, `.asb-dir-count` | Archived's heading, last: it opens and closes the group, collapsed by default, with its count; disabled while a search shows its matches. Its rows have `data-archived="true"` |
 | `.asb-dir-title` | "Chat" when the directory opened from Chat mode in a window that keeps chats, else "Work"; the drawer's `aria-label` and the search's placeholder follow ("Chats and tasks", "Search chats and tasks"; else "Tasks", "Search tasks") |
 | `.asb-dir-row[data-task="<uid>"][data-state]` | A task; `data-current="true"` on the one the panel shows, whose tabs are `.asb-dir-tab` |
@@ -932,7 +932,9 @@ token and shows no row.
     first:
     - From Chat mode (`#dir`, "Chats and tasks"), with no query: "Recent
       chats" after Pinned and Needs you, so a task that waits for the user
-      stays first: its newest 5, then how many more the search finds.
+      stays first: its newest 5, then how many more the search finds. No
+      other task shows there: Working, Done and Archived are in Work's
+      drawer, and in a search's.
     - While the search has a query, in either mode: "Chats", after the
       tasks' groups and before Archived, by the chats' questions, answers,
       and their pages' titles and addresses.
@@ -1228,8 +1230,9 @@ config.json is only read.
     its first session, and the chat says why.
   - It's on by default (`zenius.agentSidebar.allowGemini`, as Codex's
     pref). Its picker family is Gemini, which lists each maker's newest
-    models: agy offers Claude's beside Gemini's. Its effort is agy's
-    `thought_level`.
+    models: agy offers Claude's beside Gemini's. agy's Orchestrators, a
+    planner model that hands its plan to another, aren't offered, though a
+    chat already on one keeps it. Its effort is agy's `thought_level`.
 - A new chat's agent is the user's last pick in the sidebar, then
   config.json's default when it may run, then Claude Code. A fallback while
   an agent is off isn't kept as a pick.

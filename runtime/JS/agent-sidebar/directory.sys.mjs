@@ -15,8 +15,9 @@
  * Chats (the glue's chats, in a window whose chats are kept): opened from
  * Chat mode, the drawer is "Chat", and Recent chats, the newest
  * RECENT_SHOWN, come after Needs you, so a task that waits for the user
- * stays first. While the search has a query, in either mode, the chats it
- * matches are in Chats, after the tasks' groups. A chat's row brings the
+ * stays first; of the tasks it lists only Pinned and Needs you. While the
+ * search has a query, in either mode, the chats it matches are in Chats,
+ * after the tasks' groups. A chat's row brings the
  * chat back (the glue's openChat), and its chips, the pages its questions
  * were asked on, bring it back on that page.
  *
@@ -542,9 +543,9 @@ export class Directory {
    * Chats, as the window's glue lists them (none in a private window, whose
    * glue keeps no chats, nor in the self-check window, which lists its
    * scope alone): in Chat mode with no query, Recent chats after Needs you,
-   * its newest RECENT_SHOWN (`more`: how many it leaves to the search);
-   * with a query, in either mode, Chats after the tasks' groups and before
-   * Archived.
+   * its newest RECENT_SHOWN (`more`: how many it leaves to the search), and
+   * of the tasks only Pinned and Needs you; with a query, in either mode,
+   * Chats after the tasks' groups and before Archived.
    */
   groups() {
     const query = this.input.value.trim().toLowerCase();
@@ -553,9 +554,13 @@ export class Directory {
     const matches = conv => !query || words(conv).toLowerCase().includes(query);
     const tasks = AgentService.directoryList(this.scope).filter(matches);
     const pinned = tasks.filter(conv => conv.pinnedAt).sort((a, b) => b.pinnedAt - a.pinnedAt);
+    // From Chat mode with no query, the drawer is the chats', with only the
+    // tasks the user keeps at hand or that wait for them: Working, Done and
+    // Archived are Work's, and a search's.
+    const chatsOnly = this.chatMode && !query;
     const groups = [
       { state: "pinned", label: "Pinned", shown: true, tasks: pinned },
-      ...GROUPS.map(([state, label]) => ({
+      ...GROUPS.filter(([state]) => !chatsOnly || state === "needs").map(([state, label]) => ({
         state,
         label,
         shown: true,
@@ -578,7 +583,7 @@ export class Directory {
         groups.splice(after, 0, { state: "recent", label: "Recent chats", shown: true, tasks: [], chats, more: recent.length - chats.length });
       }
     }
-    const archived = AgentService.archivedTasks(this.scope).filter(matches);
+    const archived = chatsOnly ? [] : AgentService.archivedTasks(this.scope).filter(matches);
     if (archived.length) {
       groups.push({ state: "archived", label: "Archived", shown: this.archivedOpen || !!query, tasks: archived });
     }
@@ -659,7 +664,8 @@ export class Directory {
       const searching = !!this.input.value.trim();
       let empty;
       if (chatMode) {
-        empty = searching ? "No chat or task matches." : "No chats or tasks yet. Ask about a page, or start a task with + New task.";
+        // With no query, Working, Done and Archived are Work's: there may be tasks, but none here.
+        empty = searching ? "No chat or task matches." : "No chats yet. Ask about a page, or start a task with + New task.";
       } else {
         empty = searching ? "No task matches." : "No tasks yet. Start one with + New task, or type > and the task in the address bar.";
       }

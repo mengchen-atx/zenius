@@ -119,7 +119,7 @@ test("the first offer puts the doorhanger up, with zenius's words and Zen's upda
       label: "zenius 99.0.0 is ready",
       button: "Quit and update",
       secondary: "Not now",
-      text: "It installs when Zen quits. Quit now, and Zen opens again with your tabs and windows.",
+      text: "It installs when Zen quits. Quit now, and Zen opens again by itself in a few seconds, with your tabs and windows.",
     },
   );
   assert.match(s.popup.icon, /update-badge\.svg/);
@@ -239,17 +239,17 @@ test("the words promise the tabs only when Zen's setting brings them back", asyn
       const r = row();
       return { text: popup()?.querySelector("#zenius-update-description")?.textContent, nova: r?.querySelector(".appMenu-update-banner-description")?.textContent };
     `);
-  assert.deepEqual(await words(), { text: "It installs when Zen quits. Quit now, and Zen opens again with your tabs and windows.", nova: "Your tabs will reopen." });
+  assert.deepEqual(await words(), { text: "It installs when Zen quits. Quit now, and Zen opens again by itself in a few seconds, with your tabs and windows.", nova: "Zen reopens by itself, with your tabs." });
   // Zen keeps only pinned tabs at start unless browser.startup.page is 3.
   await chrome(`Services.prefs.setIntPref(arg.page, 1);`, { page: PAGE });
   try {
     await offer(VERSION);
-    assert.deepEqual(await words(), { text: "It installs when Zen quits. Quit now, and Zen opens again.", nova: "Zen will reopen." });
+    assert.deepEqual(await words(), { text: "It installs when Zen quits. Quit now, and Zen opens again by itself in a few seconds.", nova: "Zen reopens by itself." });
   } finally {
     await chrome(`Services.prefs.setIntPref(arg.page, 3);`, { page: PAGE });
   }
   await offer(VERSION);
-  assert.deepEqual((await words()).nova, "Your tabs will reopen.");
+  assert.deepEqual((await words()).nova, "Zen reopens by itself, with your tabs.");
 });
 
 test("the app menu's row does what Quit and update does, and closes the menu", async () => {

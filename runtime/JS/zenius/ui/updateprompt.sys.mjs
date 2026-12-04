@@ -47,8 +47,8 @@ export function updateText(version, tabs = true) {
   return {
     title: `zenius ${version} is ready`,
     body: tabs
-      ? "It installs when Zen quits. Quit now, and Zen opens again with your tabs and windows."
-      : "It installs when Zen quits. Quit now, and Zen opens again.",
+      ? "It installs when Zen quits. Quit now, and Zen opens again by itself in a few seconds, with your tabs and windows."
+      : "It installs when Zen quits. Quit now, and Zen opens again by itself in a few seconds.",
     main: "Quit and update",
     mainKey: "Q",
     secondary: "Not now",
@@ -56,7 +56,7 @@ export function updateText(version, tabs = true) {
     row: `zenius ${version} ready — quit and update`,
     // Zen's nova look shows a title and a line instead of the row's label.
     novaTitle: "Quit to update zenius",
-    novaBody: tabs ? "Your tabs will reopen." : "Zen will reopen.",
+    novaBody: tabs ? "Zen reopens by itself, with your tabs." : "Zen reopens by itself.",
   };
 }
 

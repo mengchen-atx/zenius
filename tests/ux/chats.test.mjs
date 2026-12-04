@@ -933,7 +933,7 @@ test("the way back shows only where it may: not in Work mode, not on a tab whose
   assert.deepEqual(out.private, { there: true, line: false, offer: null, keeps: false, opened: false, thread: 0, value: "" }, "never in a private window");
 });
 
-test("the directory lists the window's chats: from Chat mode it is 'Chat', with Recent chats right after Needs you, every chat with a question, a tab's too, newest first, its newest five and a line for the rest; from Work mode it is 'Work', with no chat but a search's; a search lists the chats it matches in Chats, after the tasks' groups and before Archived, by their questions, answers and pages' titles and addresses, never a title that is the page's own address; a row shows the first question, its newest question's page, the age and a gray dot, and the chat the selected tab shows is marked; a row brings its chat back on a new tab on that page, or in place on a selected tab on the page whose chat is empty, and a chat a tab shows, in any Space of this window or another, comes to that tab with no copy; a private window's drawer is 'Work', with no chat", async () => {
+test("the directory lists the window's chats: from Chat mode it is 'Chat', with Recent chats right after Needs you and no other tasks but Pinned, which comes first, and with no chat and no task pinned or waiting it says there's no chat yet; every chat with a question, a tab's too, newest first, its newest five and a line for the rest; from Work mode it is 'Work', with no chat but a search's; a search lists the chats it matches in Chats, after the tasks' groups and before Archived, by their questions, answers and pages' titles and addresses, never a title that is the page's own address; a row shows the first question, its newest question's page, the age and a gray dot, and the chat the selected tab shows is marked; a row brings its chat back on a new tab on that page, or in place on a selected tab on the page whose chat is empty, and a chat a tab shows, in any Space of this window or another, comes to that tab with no copy; a private window's drawer is 'Work', with no chat", async () => {
   const out = await chrome(
     `
     await S.openPanel();
@@ -963,6 +963,8 @@ test("the directory lists the window's chats: from Chat mode it is 'Chat', with 
     const q = "FINDQ-" + arg.run;
     const res = {};
     const tasks = [];
+    // Tasks of this test's own beyond those (the done one before any chat, the pinned one).
+    const extra = [];
     const tabs = [];
     const seeded = [];
     // The tabs and chats the suite's other tests left, out of the way while
@@ -976,6 +978,22 @@ test("the directory lists the window's chats: from Chat mode it is 'Chat', with 
     let home = null;
     let space = null;
     try {
+      // No chat yet, and a done task: from Chat, that task is Work's, so the
+      // drawer lists nothing and says so.
+      const quiet = A.createTask({ source: "new" });
+      extra.push(quiet);
+      await A.send(quiet, { question: "QUIET-" + arg.run });
+      await S.until(() => !quiet.busy, 10000);
+      await V.openDirectory();
+      type("");
+      await S.until(() => V.drawer()?.querySelector(".asb-dir-empty"), 3000).catch(() => {});
+      res.empty = {
+        text: V.drawer()?.querySelector(".asb-dir-empty")?.textContent ?? null,
+        rows: [...(V.drawer()?.querySelectorAll(".asb-dir-row") ?? [])].map(r => r.dataset.task ?? r.dataset.chat ?? "?"),
+        heads: heads(),
+        quiet: quiet.task?.state ?? null,
+      };
+      g.closeDirectory();
       // A chat with two questions, the second on another page, whose answer has words of its own.
       const t = await openTab(arg.a);
       await ask(t, q + " on the first page");
@@ -1024,18 +1042,34 @@ test("the directory lists the window's chats: from Chat mode it is 'Chat', with 
       }
       A.archiveTask(tasks[2]);
       res.asks = asks.task.state;
+      // A done task the user pinned: Chat's drawer keeps it, under Pinned.
+      const pinned = A.createTask({ source: "new" });
+      extra.push(pinned);
+      await A.send(pinned, { question: q + " pinned" });
+      await S.until(() => !pinned.busy, 10000);
+      A.pinTask(pinned);
+      res.pinned = { at: !!pinned.pinnedAt, state: pinned.task?.state ?? null };
       // From Work mode: the tasks' drawer, with no chat.
       g.setMode("work");
       await V.openDirectory();
       type("");
       await S.sleep(300);
-      res.work = { ...wording(), rows: chatRows().length, heads: heads().filter(h => h === "recent" || h === "chats") };
+      res.work = { ...wording(), rows: chatRows().length, heads: heads().filter(h => h === "recent" || h === "chats"), tasks: heads().filter(h => h === "done" || h === "archived") };
       // Chat mode, the drawer still open: the chats' and the tasks'.
       win.gBrowser.selectedTab = live;
       g.setMode("chat");
       await V.openDirectory();
       await S.until(() => wording().title === "Chat" && chatRows().length, 3000).catch(() => {});
-      res.chat = { ...wording(), heads: heads(), rows: chatRows(), more: more(), current: current() };
+      res.chat = {
+        ...wording(),
+        heads: heads(),
+        rows: chatRows(),
+        more: more(),
+        current: current(),
+        pinned: V.groupOf(V.row(pinned)),
+        done: !!V.row(tasks[1]),
+        quiet: !!V.row(quiet),
+      };
       // By a question: the tab's chat too, newest first.
       type(q);
       await S.until(() => chatRows().length >= 3, 5000).catch(() => {});
@@ -1248,7 +1282,7 @@ test("the directory lists the window's chats: from Chat mode it is 'Chat', with 
       if (space) {
         await win.gZenWorkspaces.removeWorkspace(space.uuid).catch(() => {});
       }
-      for (const conv of tasks) A.removeTask(conv);
+      for (const conv of [...tasks, ...extra]) A.removeTask(conv);
       for (const uid of seeded) A.savedChats.delete(uid);
       for (const chat of stash) {
         if (!A.savedChats.has(chat.uid)) A.savedChats.set(chat.uid, chat);
@@ -1270,8 +1304,14 @@ test("the directory lists the window's chats: from Chat mode it is 'Chat', with 
   );
   const q = `FINDQ-${run}`;
   const c = `${www()}/chat/findc-${run}.html`;
+  assert.deepEqual(
+    out.empty,
+    { text: "No chats yet. Ask about a page, or start a task with + New task.", rows: [], heads: [], quiet: "done" },
+    "with no chat and no task pinned or waiting, Chat's drawer lists nothing and says so, a done task being Work's"
+  );
   assert.equal(out.asks, "needs", "the task that asks needs the user");
-  assert.deepEqual(out.work, { title: "Work", label: "Tasks", search: "Search tasks", rows: 0, heads: [] }, "from Work mode the drawer is the tasks', with no chat but a search's");
+  assert.deepEqual(out.pinned, { at: true, state: "done" }, "the pinned task is done, and pinned");
+  assert.deepEqual(out.work, { title: "Work", label: "Tasks", search: "Search tasks", rows: 0, heads: [], tasks: ["done", "archived"] }, "from Work mode the drawer is the tasks', Done and Archived too, with no chat but a search's");
   assert.deepEqual(
     { title: out.chat.title, label: out.chat.label, search: out.chat.search },
     { title: "Chat", label: "Chats and tasks", search: "Search chats and tasks" },
@@ -1279,7 +1319,9 @@ test("the directory lists the window's chats: from Chat mode it is 'Chat', with 
   );
   const needs = out.chat.heads.indexOf("needs");
   assert.ok(needs >= 0 && out.chat.heads[needs + 1] === "recent", `Recent chats comes right after Needs you: ${out.chat.heads}`);
-  assert.ok(out.chat.heads.indexOf("done") > needs + 1, `and before the other tasks: ${out.chat.heads}`);
+  assert.deepEqual(out.chat.heads.filter(h => h === "working" || h === "done" || h === "archived"), [], `and no other task's group: Working, Done and Archived are Work's: ${out.chat.heads}`);
+  assert.equal(out.chat.heads[0], "pinned", `Pinned comes first: ${out.chat.heads}`);
+  assert.deepEqual({ pinned: out.chat.pinned, done: out.chat.done, quiet: out.chat.quiet }, { pinned: "pinned", done: false, quiet: false }, "a pinned task shows under Pinned, though done; a done task that isn't pinned doesn't show");
   assert.deepEqual(out.chat.rows, [out.live, ...out.seeded, out.x], "every chat with a question, the tab's too, newest first: the newest five");
   assert.equal(out.chat.more, "1 more chat. Search to find it.", "and a line for the rest");
   assert.deepEqual(out.chat.current, [out.live], "the chat the selected tab shows is marked");

@@ -1542,10 +1542,12 @@ The doorhanger comes back a day after it last showed.
   badge. The installer can take a quit with a fresh marker for its release
   as the user's click, and open Zen again after the install. It removes the
   marker once it has read it.
-- The words promise the tabs, "Quit now, and Zen opens again with your tabs
-  and windows.", only when Zen's own setting brings them back
-  (`browser.startup.page` 3, Zen's default). Otherwise Zen keeps only pinned
-  tabs at start, and the words are "Quit now, and Zen opens again."
+- The words say Zen opens again by itself, so the user leaves it to the
+  installer, and promise the tabs, "Quit now, and Zen opens again by itself
+  in a few seconds, with your tabs and windows.", only when Zen's own
+  setting brings them back (`browser.startup.page` 3, Zen's default).
+  Otherwise Zen keeps only pinned tabs at start, and the words are "Quit
+  now, and Zen opens again by itself in a few seconds."
 - `~/.zenius/update/prompted.json` keeps when the doorhanger last showed or
   was put off, for the day. It stays after a withdraw.
 
