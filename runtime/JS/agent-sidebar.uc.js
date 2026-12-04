@@ -75,7 +75,7 @@
   function startSidebar() {
     const SCRIPT_URL = Components.stack.filename.split(" -> ").pop();
     const BASE = SCRIPT_URL.slice(0, SCRIPT_URL.lastIndexOf("/") + 1) + "agent-sidebar/";
-    const { AgentService, remoteSource, USER_SEND } = ChromeUtils.importESModule(BASE + "AgentService.sys.mjs");
+    const { AgentService, pageAddress, pageTitle, remoteSource, USER_SEND } = ChromeUtils.importESModule(BASE + "AgentService.sys.mjs");
     AgentService.init(BASE);
     const { Directory } = ChromeUtils.importESModule(BASE + "directory.sys.mjs");
     const { registerSidebar, unregisterSidebar } = ChromeUtils.importESModule(BASE + "AgentSidebar.sys.mjs");
@@ -134,7 +134,10 @@
       ].join("\n")
     )}`;
 
-    const conversations = new WeakMap(); // tab -> Conversation
+    // tab -> Conversation. A Map, not a WeakMap: Zen's gBrowser.tabs lists
+    // only the shown Space's tabs, and the window's close (and tabOf) must
+    // reach every tab's chat, in every Space.
+    const conversations = new Map();
     const keeping = new WeakMap(); // conv -> stops keeping its id on its tab
     // A tab's chat is saved under an opaque id (AgentService.chatForTab),
     // which the tab keeps as a SessionStore value, so the chat comes back
@@ -262,21 +265,93 @@
       return AgentService.earlierChatFor(tab.linkedBrowser?.currentURI?.spec ?? "", heldChats());
     }
 
-    /** The earlier chats All tasks' search finds for `query`; none in a window whose chats aren't kept. */
-    function earlierChats(query) {
-      return keepChats ? AgentService.earlierChats(query, heldChats()) : [];
+    /** The chats the directory lists (AgentService.chats); none in a window whose chats aren't kept. */
+    function chats(query = "") {
+      return keepChats ? AgentService.chats(query) : [];
     }
 
     /**
-     * The chats tabs keep by their value, in every window. A tab restored at
-     * the start and not shown since has no conversation yet, but its chat
-     * is its own: offered elsewhere, it would come back there and leave the
-     * tab a copy.
+     * The browser windows whose chats are kept, this one first: none from a
+     * private window, and never a private one, whose tabs the user's other
+     * windows don't reach into.
+     */
+    function keptWindows() {
+      if (!keepChats) {
+        return [];
+      }
+      const others = [];
+      for (const win of Services.wm.getEnumerator("navigator:browser")) {
+        if (win !== window && !win.closed && !PrivateBrowsingUtils.isWindowPrivate(win)) {
+          others.push(win);
+        }
+      }
+      return [window, ...others];
+    }
+
+    /**
+     * Every tab of `win`, in every Space: Zen's gBrowser.tabs lists the
+     * shown Space's alone.
+     */
+    function allTabsOf(win) {
+      const spaces = win.gZenWorkspaces;
+      return [...((spaces?.workspaceEnabled ? spaces.allStoredTabs : win.gBrowser?.tabs) ?? [])];
+    }
+
+    /**
+     * The tab that shows chat `uid`, else one that keeps it by its value (a
+     * tab restored at the start and not shown since), in any Space of a
+     * window whose chats are kept, this window's first: {win, tab}, else
+     * null.
+     */
+    function chatTab(uid) {
+      const windows = keptWindows();
+      for (const win of windows) {
+        for (const tab of allTabsOf(win)) {
+          if (win.ucAgentSidebar?.chatOfTab?.(tab)?.uid === uid) {
+            return { win, tab };
+          }
+        }
+      }
+      for (const win of windows) {
+        for (const tab of allTabsOf(win)) {
+          if (savedChatOf(tab) === uid) {
+            return { win, tab };
+          }
+        }
+      }
+      return null;
+    }
+
+    /**
+     * A chat's page (an http(s): or file: URL a question was asked on) in a
+     * new tab here. A local file loads as one the user typed into the
+     * address bar does; a web page as a link with no opener.
+     */
+    function addPageTab(url) {
+      if (url.startsWith("file:")) {
+        return gBrowser.addTab(url, { relatedToCurrent: true, triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });
+      }
+      return gBrowser.addWebTab(url || "about:blank", { relatedToCurrent: true });
+    }
+
+    /** A chat's page in `tab`, its chat with it, loaded as addPageTab loads one. */
+    function loadPage(tab, url) {
+      const triggeringPrincipal = url.startsWith("file:")
+        ? Services.scriptSecurityManager.getSystemPrincipal()
+        : Services.scriptSecurityManager.createNullPrincipal({ userContextId: tab.userContextId ?? 0 });
+      tab.linkedBrowser.loadURI(Services.io.newURI(url), { triggeringPrincipal });
+    }
+
+    /**
+     * The chats tabs keep by their value, in every window and Space. A tab
+     * restored at the start and not shown since has no conversation yet, but
+     * its chat is its own: offered elsewhere, it would come back there and
+     * leave the tab a copy.
      */
     function heldChats() {
       const held = new Set();
       for (const win of Services.wm.getEnumerator("navigator:browser")) {
-        for (const tab of win.gBrowser?.tabs ?? []) {
+        for (const tab of allTabsOf(win)) {
           const id = savedChatOf(tab);
           if (id) {
             held.add(id);
@@ -287,21 +362,85 @@
     }
 
     /**
-     * An earlier chat comes back (the empty Chat view's Open, or its row in
-     * All tasks' search): in place when the selected tab is on a page it
-     * asked about and the tab's chat is empty, as a restored tab gets its
-     * chat back, else on a new tab on its newest question's page. The tab
-     * keeps its id. False when it's no earlier chat (gone, or a tab shows it
-     * now), and in a window whose chats aren't kept.
+     * Chat `uid` shows: its row in the directory, a chip on that row
+     * (`question`, the question whose page the chip is), or the empty Chat
+     * view's Open.
+     *
+     * A chat a tab shows or keeps, in any Space of this window or another
+     * whose chats are kept: that tab is selected, its Space shown first, its
+     * window's sidebar in Chat, and no copy is made. A chip takes that tab
+     * to the chip's page, the chat with it.
+     *
+     * Else the saved chat comes back, as a restored tab's does: in place when
+     * the selected tab is on a page it asked about (a chip's: on that very
+     * page) and the tab's chat is empty, else on a new tab on its newest
+     * question's web page (a chip's: its page). The tab keeps its id. A local
+     * file opens only for a chip: a chat whose questions were on local files
+     * alone comes back on an empty tab.
+     *
+     * Resolves to false when the chat is gone, the chip's question has no
+     * page, and in a window whose chats aren't kept; else to whether a tab
+     * shows the chat now.
      *
      * @param {string} uid
+     * @param {{question?: number|null}} [options]
+     * @returns {Promise<boolean>}
      */
-    function openEarlierChat(uid) {
-      if (!keepChats) {
+    async function openChat(uid, { question = null } = {}) {
+      if (!keepChats || typeof uid !== "string" || !uid) {
         return false;
       }
+      const shown = chatTab(uid);
+      if (shown) {
+        const { win, tab } = shown;
+        const url = question === null ? null : AgentService.chatPageUrl(uid, question, { kept: true });
+        if (question !== null && !url) {
+          return false;
+        }
+        if (win !== window) {
+          win.focus();
+        }
+        // Its Space first, as zenius shows a task's tab.
+        const uuid = tab.getAttribute("zen-workspace-id");
+        const spaces = win.gZenWorkspaces;
+        if (uuid && spaces?.workspaceEnabled && spaces.activeWorkspace !== uuid) {
+          await spaces.changeWorkspaceWithID(uuid);
+        }
+        if (win.closed || !tab.isConnected || tab.closing) {
+          return false;
+        }
+        // An empty chat made before the saved ones were read gives way to it.
+        win.ucAgentSidebar?.rebindTab(tab);
+        // Restored at the start and not shown since: selecting it starts its
+        // restore, and drops "pending" at once. The chip's page loads once
+        // the restore is done (SSTabRestored), so the restore can't load the
+        // tab's own page over it.
+        const restoring = !!url && tab.hasAttribute("pending");
+        if (restoring) {
+          tab.addEventListener(
+            "SSTabRestored",
+            () => {
+              if (tab.linkedBrowser?.currentURI?.spec !== url) {
+                loadPage(tab, url);
+              }
+            },
+            { once: true }
+          );
+        }
+        win.gBrowser.selectedTab = tab;
+        win.ucAgentSidebar?.setMode("chat");
+        // The user picked it from this window's open sidebar: the chat shows
+        // beside its tab there too.
+        if (win !== window && panelIsOpen() && !(win.SidebarController?.isOpen && win.SidebarController.currentID === PANEL)) {
+          win.SidebarController?.show(PANEL);
+        }
+        if (url && !restoring && tab.linkedBrowser?.currentURI?.spec !== url) {
+          loadPage(tab, url);
+        }
+        return win.ucAgentSidebar?.chatOfTab(tab)?.uid === uid || savedChatOf(tab) === uid;
+      }
       let tab = gBrowser.selectedTab;
-      const place = AgentService.earlierChatPlace(uid, tab.linkedBrowser?.currentURI?.spec ?? "", heldChats());
+      const place = AgentService.earlierChatPlace(uid, tab.linkedBrowser?.currentURI?.spec ?? "", heldChats(), { question });
       if (!place) {
         return false;
       }
@@ -311,8 +450,7 @@
       // since): the pick doesn't take it over.
       const kept = savedChatOf(tab);
       if (!place.here || conv?.messages.length || conv?.busy || (kept && kept !== conv?.uid)) {
-        // A chat of questions on no web page comes back on an empty tab.
-        tab = gBrowser.addWebTab(place.url || "about:blank", { relatedToCurrent: true });
+        tab = addPageTab(place.url);
       }
       try {
         SessionStore.setCustomTabValue(tab, CHAT_VALUE, uid);
@@ -326,19 +464,63 @@
       return conversationFor(tab).uid === uid;
     }
 
-    // Clearing history takes earlier chats with it: the way back's line and
-    // All tasks' rows go at once, not at their next render.
+    /**
+     * A page link under a question (the panel's): the page question
+     * `question` of chat `uid` was asked on, as the chat keeps it
+     * (AgentService.chatPageUrl). The tab already on that very address,
+     * among those the windows show (each its Space in view: a link doesn't
+     * change the user's Space), is selected, this window's first, then one
+     * in another window whose chats are kept, but never an agent's tab
+     * (AgentService.isAgentsTab: the Agents Space shown while the user
+     * watches a task); else the page opens in a new tab here. A private
+     * window's link reads only the chat its panel shows, which has no uid
+     * (null), and looks only among its own tabs. False when the question
+     * has no such page.
+     *
+     * @param {string|null} uid
+     * @param {number} question
+     */
+    function openChatPage(uid, question) {
+      // The chat the panel shows, not one made for the tab here.
+      const shown = mode === "chat" ? (conversations.get(gBrowser.selectedTab) ?? null) : null;
+      const url = AgentService.chatPageUrl(uid, question, { shown, kept: keepChats });
+      if (!url) {
+        return false;
+      }
+      for (const win of keepChats ? keptWindows() : [window]) {
+        for (const tab of win.gBrowser?.tabs ?? []) {
+          if (tab.linkedBrowser?.currentURI?.spec === url && !AgentService.isAgentsTab(tab)) {
+            if (win !== window) {
+              win.focus();
+            }
+            win.gBrowser.selectedTab = tab;
+            return true;
+          }
+        }
+      }
+      gBrowser.selectedTab = addPageTab(url);
+      return true;
+    }
+
+    // Clearing history takes chats with it: the way back's line and the
+    // directory's rows and chips go at once, not at their next render.
     if (keepChats) {
       cleanups.push(
         AgentService.subscribeChats(() => {
           panel?.pageChanged();
-          directory?.scheduleRender();
+          directory?.render();
         })
       );
     }
 
+    /** The tab whose chat `conv` is, in any Space of this window, else null. */
     function tabOf(conv) {
-      return gBrowser.tabs.find(tab => conversations.get(tab) === conv) ?? null;
+      for (const [tab, chat] of conversations) {
+        if (chat === conv) {
+          return tab;
+        }
+      }
+      return null;
     }
 
     // --- Tasks (Work mode) --------------------------------------------------------
@@ -385,6 +567,8 @@
     function setMode(next) {
       mode = next === "work" ? "work" : "chat";
       panel?.show(shownConversation());
+      // The directory's heading and its Recent chats are the mode's.
+      directory?.scheduleRender();
     }
 
     /**
@@ -637,7 +821,11 @@
       return AgentService.isHeld(conv) === "takeover";
     }
 
-    /** The selected tab, as the Chat header shows it. */
+    /**
+     * The selected tab, as the Chat header shows it. A page with no title is
+     * named by its address (pageAddress), not by its tab's label, which is
+     * its whole URL: a query or fragment may hold a token.
+     */
     function pageInfo(tab = gBrowser.selectedTab) {
       const uri = tab.linkedBrowser?.currentURI;
       const spec = uri?.spec ?? "";
@@ -648,7 +836,9 @@
       if (!host) {
         host = /^about:/.test(spec) ? spec.split(/[?#]/)[0] : uri?.scheme === "file" ? "File" : "";
       }
-      return { title: tab.label || spec || "New Tab", host, image: tab.image || "", url: spec };
+      const page = /^(https?|file):/.test(spec);
+      const title = page ? pageTitle({ url: spec, title: tab.label }) || pageAddress(spec) : tab.label || spec;
+      return { title: title || "New Tab", host, image: tab.image || "", url: spec };
     }
 
     // --- The sidebar panel ----------------------------------------------------
@@ -794,7 +984,8 @@
       const kind = browser.documentContentType === "application/pdf" ? "pdf" : "html";
       return {
         url,
-        title: tab.label,
+        // None for a page with no title: its tab's label is its whole URL.
+        title: pageTitle({ url, title: tab.label }),
         kind,
         // The child takes the PDF viewer's path only for the kind seen here.
         // {timedOut: true} when the page took too long. `file`: a PDF within
@@ -1037,6 +1228,8 @@
         panel?.show(conversationFor(gBrowser.selectedTab));
       }
       panel?.pageChanged();
+      // Its Recent chats mark the selected tab's chat.
+      directory?.scheduleRender();
     }
 
     function onTabAttrModified(event) {
@@ -1068,9 +1261,11 @@
     /**
      * The window closes: its tabs' chats end as a closed tab's do, their
      * threads saved, and nothing of the sidebar's is left to hold the window.
+     * Every Space's tabs: a chat left live would be listed with no tab to
+     * bring it back to.
      */
     function onUnload() {
-      for (const tab of gBrowser.tabs) {
+      for (const tab of [...conversations.keys()]) {
         letGo(tab);
       }
       end("unload");
@@ -1152,11 +1347,14 @@
         gBrowser.selectedBrowser.focus();
       },
       releaseAddressBar,
+      // A link in an answer: a web page only, in a new tab. A question's page
+      // link is openChatPage's.
       openLink(url) {
         if (/^https?:/.test(url)) {
           openWebLinkIn(url, "tab");
         }
       },
+      openChatPage,
       // What a selection or files sent with nothing typed ask: the pref, else
       // a question in Zen's UI language, Chinese for a Chinese UI and English
       // for any other. An empty pref counts as unset.
@@ -1172,13 +1370,28 @@
         return panel;
       },
       conversationFor,
-      /** Whether this window's chats are kept: not a private window's. All tasks lists earlier chats only where they are. */
+      /** The chat `tab` shows, else null: none is made for it (conversationFor makes one). */
+      chatOfTab(tab) {
+        return conversations.get(tab) ?? null;
+      },
+      // Another window's openChat, before it selects a tab here that keeps a
+      // chat: an empty chat made for the tab gives way to the kept one.
+      rebindTab: rebind,
+      /** The uid of the chat the selected tab shows or keeps, in Chat mode in a window whose chats are kept; else null. The directory marks its row. */
+      get currentChat() {
+        if (mode !== "chat" || !keepChats) {
+          return null;
+        }
+        const tab = gBrowser.selectedTab;
+        return conversations.get(tab)?.uid ?? (savedChatOf(tab) || null);
+      },
+      /** Whether this window's chats are kept: not a private window's. The directory lists chats only where they are. */
       get keepsChats() {
         return keepChats;
       },
       earlierChat,
-      earlierChats,
-      openEarlierChat,
+      chats,
+      openChat,
     };
     cleanups.push(() => delete window.ucAgentSidebar);
 

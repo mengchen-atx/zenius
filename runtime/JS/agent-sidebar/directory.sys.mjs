@@ -1,5 +1,6 @@
-/* Agent Sidebar, the directory of tasks: a drawer that slides out from under
- * the sidebar's page-side edge, over the page, so the page doesn't reflow.
+/* Agent Sidebar, the directory of tasks and chats: a drawer that slides out
+ * from under the sidebar's page-side edge, over the page, so the page doesn't
+ * reflow.
  *
  * It lists every task (AgentService.tasks, shared by the windows) in three
  * groups, Needs you, Working and Done, each row with the task's name, one
@@ -10,6 +11,14 @@
  * expanded to its tabs in the Agents space. '+ New task' and a search field
  * are at the top. A click on a row shows that task in the sidebar; a click
  * outside, or Esc, closes the drawer.
+ *
+ * Chats (the glue's chats, in a window whose chats are kept): opened from
+ * Chat mode, the drawer is "Chat", and Recent chats, the newest
+ * RECENT_SHOWN, come after Needs you, so a task that waits for the user
+ * stays first. While the search has a query, in either mode, the chats it
+ * matches are in Chats, after the tasks' groups. A chat's row brings the
+ * chat back (the glue's openChat), and its chips, the pages its questions
+ * were asked on, bring it back on that page.
  *
  * A right-click on a row, or the context-menu key or Shift+F10 on the row
  * the arrow keys are on, opens its menu: Pin or
@@ -22,7 +31,7 @@
  * time the user opens it.
  */
 
-import { AgentService, STATE_LABELS, age, remoteSource, taskName } from "./AgentService.sys.mjs";
+import { AgentService, STATE_LABELS, age, pageAddress, remoteSource, taskName } from "./AgentService.sys.mjs";
 import { externalSource, sourceParts } from "./external.sys.mjs";
 import { TIPS, archivable, archiveTip } from "./taskmenu.sys.mjs";
 
@@ -33,9 +42,11 @@ const GROUPS = [
   ["working", "Working"],
   ["done", "Done"],
 ];
-// The arrow keys' key for an earlier chat's row: this, then the chat's uid.
-// A task's row's is its uid.
+// The arrow keys' key for a chat's row: this, then the chat's uid. A task's
+// row's is its uid.
 const CHAT_KEY = "chat:";
+// How many chats Recent chats shows; the search finds the rest.
+const RECENT_SHOWN = 5;
 const WIDTH = 264;
 // How far the drawer reaches under the sidebar, so it seems to come from there.
 const TUCK = 14;
@@ -61,7 +72,7 @@ export class Directory {
     this.doc = win.document;
     this.glue = glue;
     this.isOpen = false;
-    this.active = null; // the row the arrow keys are on: a task's uid, or CHAT_KEY and an earlier chat's
+    this.active = null; // the row the arrow keys are on: a task's uid, or CHAT_KEY and a chat's
     this.archivedOpen = false; // Archived shows its rows
     this.menuTask = null; // the uid of the row whose menu shows, or showed last
     this.renaming = null; // the row whose name is a field: {uid, field}
@@ -121,7 +132,8 @@ export class Directory {
     this.drawer.setAttribute("aria-label", "Tasks");
 
     const head = this.el("div", "asb-dir-head");
-    head.append(this.el("div", "asb-dir-title", "Work"));
+    this.title = this.el("div", "asb-dir-title", "Work");
+    head.append(this.title);
     this.newButton = this.el("button", "asb-dir-new", "+ New task");
     this.newButton.title = "A new task for the agent";
     head.append(this.newButton);
@@ -188,7 +200,8 @@ export class Directory {
         this.close();
         this.glue.watch(row.dataset.task, { tab: chip.tabRef });
       } else if (row?.dataset.chat) {
-        this.openChat(row.dataset.chat);
+        // A chip: the chat on that question's page.
+        this.openChat(row.dataset.chat, { question: Number.isSafeInteger(chip?.question) ? chip.question : null });
       } else if (row) {
         this.pick(row.dataset.task);
       }
@@ -488,12 +501,26 @@ export class Directory {
     this.glue.panel?.focus();
   }
 
-  /** An earlier chat's row: the chat comes back on a tab (the glue's openEarlierChat), and All tasks closes. */
-  openChat(uid) {
+  /**
+   * A chat's row, or a chip on it (`question`): the chat shows on its tab
+   * (the glue's openChat), and the drawer closes. The panel takes the keys
+   * when the chat shows in this window, not in another.
+   */
+  openChat(uid, { question = null } = {}) {
     this.close();
-    if (this.glue.openEarlierChat?.(uid)) {
-      this.glue.panel?.focus();
-    }
+    Promise.resolve(this.glue.openChat?.(uid, { question })).then(
+      opened => {
+        if (opened && this.glue.currentChat === uid) {
+          this.glue.panel?.focus();
+        }
+      },
+      e => console.error("[agent-sidebar] could not bring the chat back", e)
+    );
+  }
+
+  /** Whether the drawer is about chats too: opened from Chat mode, in a window whose chats are kept, not the self-check window. */
+  get chatMode() {
+    return this.glue.mode === "chat" && !!this.glue.keepsChats && !this.scope;
   }
 
   scheduleRender() {
@@ -511,6 +538,13 @@ export class Directory {
    * the last archived first). A group shows its rows (`shown`) but
    * Archived, which does while it's open or a search runs. A pinned task
    * keeps its state, so one that needs the user keeps its tint.
+   *
+   * Chats, as the window's glue lists them (none in a private window, whose
+   * glue keeps no chats, nor in the self-check window, which lists its
+   * scope alone): in Chat mode with no query, Recent chats after Needs you,
+   * its newest RECENT_SHOWN (`more`: how many it leaves to the search);
+   * with a query, in either mode, Chats after the tasks' groups and before
+   * Archived.
    */
   groups() {
     const query = this.input.value.trim().toLowerCase();
@@ -530,12 +564,19 @@ export class Directory {
           .sort((a, b) => b.task.since - a.task.since),
       })),
     ].filter(group => group.tasks.length);
-    // Earlier chats, only while a search runs, as the window's glue finds
-    // them: none in a private window, whose glue keeps no chats, nor in the
-    // self-check window, which lists its scope alone.
-    const chats = query && !this.scope ? (this.glue.earlierChats?.(query) ?? []) : [];
-    if (chats.length) {
-      groups.push({ state: "chats", label: "Earlier chats", shown: true, tasks: [], chats });
+    if (query && !this.scope) {
+      const chats = this.glue.chats?.(query) ?? [];
+      if (chats.length) {
+        groups.push({ state: "chats", label: "Chats", shown: true, tasks: [], chats });
+      }
+    } else if (this.chatMode) {
+      const recent = this.glue.chats?.() ?? [];
+      if (recent.length) {
+        // After Pinned and Needs you, wherever those are.
+        const after = groups.findLastIndex(group => group.state === "pinned" || group.state === "needs") + 1;
+        const chats = recent.slice(0, RECENT_SHOWN);
+        groups.splice(after, 0, { state: "recent", label: "Recent chats", shown: true, tasks: [], chats, more: recent.length - chats.length });
+      }
     }
     const archived = AgentService.archivedTasks(this.scope).filter(matches);
     if (archived.length) {
@@ -544,7 +585,7 @@ export class Directory {
     return groups;
   }
 
-  /** The rows the arrow keys go through, in order (this.active's keys). */
+  /** The rows the arrow keys go through, in order (this.active's keys): a chat's but no chip. */
   rowKeys(groups = this.groups()) {
     return groups.flatMap(group => (group.shown ? [...group.tasks.map(conv => conv.uid), ...(group.chats ?? []).map(chat => CHAT_KEY + chat.uid)] : []));
   }
@@ -581,7 +622,16 @@ export class Directory {
     if (!this.isOpen || this.renaming) {
       return;
     }
+    const chatMode = this.chatMode;
+    const what = chatMode ? "Chats and tasks" : "Tasks";
+    const search = chatMode ? "Search chats and tasks" : "Search tasks";
+    this.title.textContent = chatMode ? "Chat" : "Work";
+    this.drawer.setAttribute("aria-label", what);
+    this.list.setAttribute("aria-label", what);
+    this.input.placeholder = search;
+    this.input.setAttribute("aria-label", search);
     const current = this.glue.mode === "work" ? this.glue.currentTask : null;
+    const currentChat = chatMode ? this.glue.currentChat : null;
     const groups = this.groups();
     if (this.active && !this.rowKeys(groups).includes(this.active)) {
       this.active = null;
@@ -599,19 +649,21 @@ export class Directory {
         parts.push(this.row(conv, conv === current));
       }
       for (const chat of group.shown ? (group.chats ?? []) : []) {
-        parts.push(this.chatRow(chat));
+        parts.push(this.chatRow(chat, chat.uid === currentChat));
+      }
+      if (group.more > 0) {
+        parts.push(this.el("div", "asb-dir-more", `${group.more} more ${group.more === 1 ? "chat. Search to find it." : "chats. Search to find them."}`));
       }
     }
     if (!parts.length) {
-      parts.push(
-        this.el(
-          "div",
-          "asb-dir-empty",
-          this.input.value.trim()
-            ? "No task matches."
-            : "No tasks yet. Start one with + New task, or type > and the task in the address bar."
-        )
-      );
+      const searching = !!this.input.value.trim();
+      let empty;
+      if (chatMode) {
+        empty = searching ? "No chat or task matches." : "No chats or tasks yet. Ask about a page, or start a task with + New task.";
+      } else {
+        empty = searching ? "No task matches." : "No tasks yet. Start one with + New task, or type > and the task in the address bar.";
+      }
+      parts.push(this.el("div", "asb-dir-empty", empty));
     }
     this.list.replaceChildren(...parts);
   }
@@ -666,8 +718,10 @@ export class Directory {
           try {
             host = Services.io.newURI(info.url).displayHost;
           } catch {}
-          item.append(icon, this.el("span", "", host || info.title || info.url));
-          item.title = [info.title, info.url, "Click to watch it"].filter(Boolean).join("\n");
+          // Its address with no query or fragment, which may hold a token.
+          const address = pageAddress(info.url);
+          item.append(icon, this.el("span", "", host || info.title || address));
+          item.title = [info.title, address, "Click to watch it"].filter(Boolean).join("\n");
           item.tabRef = info.tab;
           box.append(item);
         }
@@ -678,24 +732,42 @@ export class Directory {
   }
 
   /**
-   * An earlier chat's row: its first question as its name, its age, a gray
-   * dot where a task's shows its state, and its newest question's page under
-   * it.
+   * A chat's row: its first question as its name, its age, a gray dot where
+   * a task's shows its state, and its newest question's page under it. A
+   * chat asked on more than one page has a chip for each (AgentService's
+   * chatPages), which brings it back on that page. `isCurrent`: the chat the
+   * selected tab shows.
    */
-  chatRow(chat) {
+  chatRow(chat, isCurrent = false) {
     const row = this.el("div", "asb-dir-row");
     row.dataset.chat = chat.uid;
     row.dataset.state = "chat";
+    if (isCurrent) {
+      row.dataset.current = "true";
+    }
     row.setAttribute("role", "option");
-    row.setAttribute("aria-selected", "false");
+    row.setAttribute("aria-selected", String(isCurrent));
+    row.classList.toggle("current", isCurrent);
     row.classList.toggle("active", this.active === CHAT_KEY + chat.uid);
     // Its address as the search reads it (AgentService's pageAddress): no
-    // query or fragment, which may hold a token.
+    // query or fragment, which may hold a token. Its title is never an
+    // address (pageTitle).
     const page = chat.page?.title || chat.page?.address || "";
     row.title = [chat.question, chat.page?.title, chat.page?.address].filter(Boolean).join("\n");
     const top = this.el("div", "asb-dir-rt");
     top.append(this.el("span", "asb-dot"), this.el("b", "", chat.question), this.el("span", "asb-dir-age", age(chat.at)));
     row.append(top, this.el("div", "asb-dir-rd", page));
+    if (chat.pages?.length > 1) {
+      const box = this.el("div", "asb-dir-tabs");
+      for (const p of chat.pages) {
+        const item = this.el("span", "asb-dir-tab");
+        item.append(this.el("span", "asb-dir-go", "↗"), this.el("span", "", p.title || p.address));
+        item.title = [p.title, p.address].filter(Boolean).join("\n");
+        item.question = p.question;
+        box.append(item);
+      }
+      row.append(box);
+    }
     return row;
   }
 

@@ -588,7 +588,8 @@ toolbar isn't visible, such as a site's sign-in window, has no sidebar):
 | `watching` | The uid of the task this window watches, else null, whoever began the watch: the card, the directory, zenius's tasks panel or a notification |
 | `currentTask` | The task Work mode shows |
 | `conversationFor(tab)`, `submit(conv, { question, selection, attachments })` | A tab's chat, and asking in it (the dispatch tests) |
-| `keepsChats`, `earlierChat()`, `earlierChats(query)`, `openEarlierChat(uid)` | Whether the window keeps chats (not a private window); the earlier chat the selected tab's empty chat offers back, `{uid, at, question, page}` or null; All tasks' matches for a search; bring one back, returning whether a tab shows it now |
+| `keepsChats`, `earlierChat()`, `chats(query)`, `openChat(uid, { question })`, `currentChat`, `chatOfTab(tab)`, `rebindTab(tab)` | Whether the window keeps chats (not a private window); the earlier chat the selected tab's empty chat offers back, `{uid, at, question, page, pages}` or null; the chats the directory lists, newest first, all of them or a search's matches (`AgentService.chats`; none where chats aren't kept); bring one to its tab, in any Space, or with `question` (a chip's) to that question's page, resolving to whether a tab shows it now; the uid of the chat the selected tab shows or keeps, in Chat mode; the chat a tab shows, else null (none is made); another window's `openChat` before it selects a tab here: an empty chat made for the tab gives way to the one it keeps |
+| `openLink(url)`, `openChatPage(uid, question)` | A link in an answer: a web page only, in a new tab. A question's page link: that question's page as the chat keeps it (`AgentService.chatPageUrl`, an http(s): or file: URL), selecting the tab already on that very address among those the windows show (each its Space in view), this window's first, never an agent's (`AgentService.isAgentsTab`), else in a new tab; a private window's reads only the chat its panel shows (which has no uid: `null`), among its own tabs. Returns whether there was such a page |
 | `panel.show(conv)`, `panel.compose(conv, { selection })` | The open panel |
 | `AgentService` | `tasks` (uid → conversation), `taskList()`, `needsCount()`, `preferredHarness()` (the user's last pick in the sidebar, then config.json's default when it may run, then Claude Code), `setHarness(conv, id, { pick })` (`pick: false` for a switch zenius makes, which isn't kept as the user's pick) |
 
@@ -764,7 +765,7 @@ The panel (`panel.html`, its own document, so bare ids):
 | Hook | What |
 |---|---|
 | `html[data-mode="chat"\|"work"]` | The mode |
-| `#header`: `#dir`, `#favicon`, `#title`, `#more`, `#menu` | `#dir` (Work only; `aria-expanded` while the directory is open) or `#favicon` (Chat only), the title, the ⋯ menu. `#menu`: `#new-chat` (Chat) or `#new-task` (Work), "New"; `#rename-task`, "Rename"; `#archive-task`, "Archive", or "Unarchive" on an archived task; `#close`, "Close" with `.kbd[data-shortcut]`, the sidebar's key as the window bound it (`uc.agent-sidebar.shortcut`; ⌘⇧A on the Mac, Ctrl+Shift+A on Linux and Windows by default), as the empty chat's `kbd[data-shortcut]` says it. In Work, `#rename-task`, or a double-click on `#title`, puts an `input` (`aria-label` "Task name", the task's own title as its placeholder) in `#title` until Enter, Esc or a click outside |
+| `#header`: `#dir`, `#favicon`, `#title`, `#more`, `#menu` | `#dir` (`aria-expanded` while the directory is open; "Chats and tasks" in Chat where the window keeps chats, else "All tasks"), `#favicon` (Chat only), the title, the ⋯ menu. In Chat, the title is the page's (`pageTitle`), or for a page with none its address (`pageAddress`), and its tooltip adds the address when that differs: never the URL's query or fragment. `#menu`: `#new-chat` (Chat) or `#new-task` (Work), "New"; `#rename-task`, "Rename"; `#archive-task`, "Archive", or "Unarchive" on an archived task; `#close`, "Close" with `.kbd[data-shortcut]`, the sidebar's key as the window bound it (`uc.agent-sidebar.shortcut`; ⌘⇧A on the Mac, Ctrl+Shift+A on Linux and Windows by default), as the empty chat's `kbd[data-shortcut]` says it. In Work, `#rename-task`, or a double-click on `#title`, puts an `input` (`aria-label` "Task name", the task's own title as its placeholder) in `#title` until Enter, Esc or a click outside |
 | `#handback`: `#handback-text`, `#handback-keep` | Over the box while the user holds the task by Take over: whether a send gives it back, and Keep control (`aria-pressed`); `#input` is described by the text |
 | `#box`: `#input`, `#bar` | The question box: the text, and its bottom row |
 | `#bar` > `#bar-start`, `#bar-end` | The row's two groups: `#attach` and `#switch`; then `#pickers`, `#stop` and `#send`. One row when both fit at their natural widths; otherwise `#bar-end` wraps whole to a second row, at the right, under `#bar-start`, and shrinks the pickers (an ellipsis) rather than run past `#box`. Nothing is hidden. In a box under 170 px the first group tightens, so it keeps one row with the count |
@@ -776,6 +777,7 @@ The panel (`panel.html`, its own document, so bare ids):
 | `#pick-fly` > `.pick-eff[data-value]` | The efforts the agent offers, in a flyout beside the active row, role `listbox`. It opens when the pointer rests on a row or on → (← closes it). A click, or Enter, picks the row's model with that effort, which becomes the model's own. Esc closes the flyout, then the picker, with the focus back in `#input` |
 | `#stop`, `#send` | One shows at a time |
 | `#earlier` > `#earlier-text`, `#earlier-open` | In the empty Chat view, first: an earlier chat about this page, "Earlier chat about this page, 2 days ago", and Open; `title` is the chat's first question. Hidden when there's none |
+| `.msg.user` > `.meta` > `button.meta-link`, `.meta-url-row` > `button.meta-link.meta-url` | A Chat question's page link (`pageLinkOf`), on a question that attached its page or was asked on another page than the one before it: the page phrase (`Page “<title>” attached`) as a button, and under it `↗ <address>` (`pageAddress`: no query or fragment; a local file's name), each with the title and address as its tooltip. A trusted click opens the page (`openChatPage`), the question counted among the chat's questions as they are at the click |
 | `.steps > .step[data-status] > .label` | Steps; `data-status` is `done`, `running`, `failed`, `waiting` (for the user) or `stopped` |
 | `.msg.user.editing` > `.editor` > `textarea`, `#edit-loss.edit-loss`, `.buttons` > `.cancel`, `.send` | A message being edited (Editing a message): its box, the line saying what else the agent forgets (only when it does; the box's `aria-describedby`), Cancel and Send |
 | `#handoff[role=group]` > `#handoff-title`, `#handoff-words`, `#handoff-clears`, `#handoff-after`, `#handoff-secret` > `#handoff-secret-box`, `#handoff-show`, `#handoff-resume` | The agent's hand-off while the task is the user's, before the live card, in the ask card's look (`.msg.ask`): what the task waits for ("<task> needs a sign-in"), the agent's whole message, what Resume agent clears (hidden when nothing), on a task another agent drives what comes after Resume agent (`afterResume`; hidden on a Work chat's), the user's own secret mark ("This step shows a secret", `secretToggle`; hidden without the core's call), Show tab and Resume agent |
@@ -807,10 +809,13 @@ The directory (in browser.xhtml, so prefixed):
 | `.asb-dir`, `.open`, `data-side="left"\|"right"` | The drawer; the side it comes out on |
 | `.asb-dir-group[data-group="pinned"\|"needs"\|"working"\|"done"]` | Group headings; Pinned's rows have `data-pinned="true"` |
 | `button.asb-dir-group.asb-dir-archived[data-group="archived"][aria-expanded]` > `.asb-dir-chevron`, `.asb-dir-label`, `.asb-dir-count` | Archived's heading, last: it opens and closes the group, collapsed by default, with its count; disabled while a search shows its matches. Its rows have `data-archived="true"` |
+| `.asb-dir-title` | "Chat" when the directory opened from Chat mode in a window that keeps chats, else "Work"; the drawer's `aria-label` and the search's placeholder follow ("Chats and tasks", "Search chats and tasks"; else "Tasks", "Search tasks") |
 | `.asb-dir-row[data-task="<uid>"][data-state]` | A task; `data-current="true"` on the one the panel shows, whose tabs are `.asb-dir-tab` |
-| `.asb-dir-group[data-group="chats"]`, `.asb-dir-row[data-chat="<uid>"][data-state="chat"]` | "Earlier chats", only while the search has a query, before Archived: an earlier chat's row, with no menu |
+| `.asb-dir-group[data-group="recent"]`, `.asb-dir-more` | "Recent chats", in Chat mode while the search is empty, after Pinned and Needs you: the newest 5 chats, then "N more chats. Search to find them." |
+| `.asb-dir-group[data-group="chats"]` | "Chats", while the search has a query, in either mode, before Archived |
+| `.asb-dir-row[data-chat="<uid>"][data-state="chat"]` | A chat's row, with no menu; `data-current="true"` on the selected tab's chat in Chat mode. A chat asked on more than one page has a chip, `.asb-dir-tab` > `.asb-dir-go` (↗), for each, its newest 5 |
 | `.asb-dir-src` | In a remote task's row, under its name: the same `From <label> on <address>`, its address a chip (`.asb-dir-addr`), also the second line of the row's tooltip. The search matches the address and the label |
-| `.asb-dir-tab` | One of the current task's tabs; a click watches the task on it |
+| `.asb-dir-tab` | One of the current task's tabs, a click watching the task on it; or, on a chat's row, one of the pages its questions were asked on, a click bringing the chat back on that page (`openChat` with `question`). Its tooltip has the title and the address, never a URL's query or fragment |
 | `#zenius-sidebar-directory-menu` > `#zenius-sidebar-directory-pin`, `-rename`, `menuseparator`, `-archive` | A row's menu: `label` Pin or Unpin, Rename, Archive or Unarchive, each with its `tooltiptext`; Pin `disabled="true"` once Pinned is full |
 | `input.asb-dir-rename` | The row's name while Rename edits it (`aria-label` "Task name", the task's own title as its placeholder) |
 | `var(--asb-needs-color)` | Its orange |
@@ -915,33 +920,64 @@ token and shows no row.
     chat.
   - A file of another version is left unread, and the next save writes
     over it, as with the tasks file.
-  - An earlier chat is a saved one no tab shows, offered back in two places.
-    A page matches it by its origin and path, a web page only: the query and
-    the fragment don't count.
-    - The way back: the empty Chat view's first line offers the newest
-      earlier chat about the tab's page, "Earlier chat about this page, 2
-      days ago" (`ago`), then Open, with the chat's first question as its
-      tooltip. Open brings it back on the tab, as a restored tab's chat
-      comes back, and the tab keeps its id. Only in Chat mode, on an empty
-      chat, and the panel never opens for it.
-    - All tasks' search: while it has a query, a group "Earlier chats"
-      after the tasks' groups and before Archived, newest first, by the
-      chats' questions, answers, and their pages' titles and addresses. A
+  - An earlier chat is a saved one no tab shows, which the empty Chat view
+    offers back. A page matches it by its origin and path, a web page only:
+    the query and the fragment don't count. The way back: the empty Chat
+    view's first line offers the newest earlier chat about the tab's page,
+    "Earlier chat about this page, 2 days ago" (`ago`), then Open, with the
+    chat's first question as its tooltip. Open brings it back on the tab, as
+    a restored tab's chat comes back, and the tab keeps its id. Only in Chat
+    mode, on an empty chat, and the panel never opens for it.
+  - The directory lists chats, a tab's and saved ones alike (`chats`), newest
+    first:
+    - From Chat mode (`#dir`, "Chats and tasks"), with no query: "Recent
+      chats" after Pinned and Needs you, so a task that waits for the user
+      stays first: its newest 5, then how many more the search finds.
+    - While the search has a query, in either mode: "Chats", after the
+      tasks' groups and before Archived, by the chats' questions, answers,
+      and their pages' titles and addresses.
+    - A row shows the first question, its newest question's page title
+      (else its address), the age, and a gray dot where a task shows its
+      state; in Chat mode the selected tab's chat is marked current. A
       page's address is its origin and path, with no query or fragment
-      (which may hold a token), and a file: page's file name alone
-      (`pageAddress`): the search reads that, and the row and its tooltip
-      show it. A row shows the first question, its newest question's page
-      title (else its address), the age, and a gray dot where a task shows
-      its state. A click or Enter brings the chat back in place when the
-      selected tab is on a page it asked about and its chat is empty, else
-      on a new tab on its newest question's web page. A tab that keeps
-      another chat by its value isn't empty.
-    - Neither shows in a private window or in the self-check window, nor
-      offers a chat a tab shows or keeps: a tab restored at the start and
-      not shown since keeps its chat by its value.
-    - Clearing history takes both off the screen at once: AgentService
-      tells each window (`subscribeChats`), which renders the line and the
-      search again.
+      (which may hold a token), and a local file's name alone
+      (`pageAddress`). A title that is the page's own address counts as
+      none (`pageTitle`): an untitled page's tab label is its whole URL,
+      with no space (Zen drops the scheme and a leading "www.", and a local
+      file's is its path), which releases before 0.1.17 saved as its title
+      (so "File:Example.jpg - Wikimedia Commons" stays a title). The search reads
+      them so, and every row, chip, link and tooltip shows them so.
+    - A click or Enter on a chat a tab shows or keeps, in any Space of this
+      window or another that keeps chats, selects that tab, its Space shown
+      first, with that window's sidebar in Chat, and makes no copy of the
+      chat. A saved chat comes
+      back in place when the selected tab is on a page it asked about and
+      its chat is empty, else on a new tab on its newest question's web
+      page; a chat asked only about local files comes back on an empty tab
+      and opens no file. A tab that keeps another chat by its value isn't
+      empty.
+    - A chat asked on more than one page has a chip for each, by its whole
+      URL, its newest 5. A click brings the chat to that page, a local
+      file's too: a tab's chat goes with its tab, which loads the page; a
+      saved one comes back on a new tab on it, or in place on an empty chat
+      on that very page. A chip names its question by its place among the
+      chat's questions, which a saved chat keeps every one of.
+  - A question's page link (`.meta-url`, and its page phrase), on a Chat
+    question that attached its page or was asked on another page than the
+    one before it: a click opens that question's page as the chat keeps it
+    (`openChatPage`), selecting the tab already on that very address among
+    those the windows show (each its Space in view: a link doesn't change
+    the user's Space), this window's first, never an agent's tab, else
+    opening a new one. A local
+    file opens only from such a click and a chip; links in answers stay web
+    pages only (`openLink`).
+  - Neither the chats nor their chips show in a private window or in the
+    self-check window: a private window's directory lists the tasks alone,
+    and its page links read only the chat its panel shows, and look only
+    among its own tabs.
+  - Clearing history takes the way back's line and the directory's chat
+    rows and chips off the screen at once: AgentService tells each window
+    (`subscribeChats`), which renders them again.
 - Prefs: `uc.agent-sidebar.config` (the config's path; tests point it at
   their own; `"none"` for no agents, as in every dev profile; `"builtin"`
   for the built-in agents alone, the tests'), `uc.agent-sidebar.harness`

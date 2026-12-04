@@ -2849,9 +2849,9 @@ export function pageKey(url) {
 }
 
 /**
- * A page's address as All tasks' earlier chats read and show it: its origin
- * and path, with no query or fragment (which may hold a token), and a file:
- * page's file name alone.
+ * A page's address as the sidebar shows it, and the directory's search reads
+ * a chat's: its origin and path, with no query or fragment (which may hold a
+ * token), and a file: page's file name alone.
  */
 export function pageAddress(url) {
   let parsed;
@@ -2872,6 +2872,51 @@ export function pageAddress(url) {
     return "data:";
   }
   return (parsed.origin === "null" ? parsed.protocol : parsed.origin) + parsed.pathname;
+}
+
+// Schemes a tab's label starts with when it is a page's address.
+const ADDRESS_TITLE = /^(?:https?|file|about|data|blob|view-source|moz-extension|resource|chrome|jar|ftp|wss?|javascript):/i;
+
+/**
+ * A page's title as the sidebar shows and searches it, or "" when the title
+ * is the page's own address. Zen names a tab whose page has no title by its
+ * URL, query and fragment included, and releases before 0.1.17 saved that
+ * label as the question's page title: a token in the query must not show
+ * through it. The address is pageAddress's to show.
+ *
+ * @param {{url?: string, title?: string}|null|undefined} page
+ */
+export function pageTitle(page) {
+  const title = String(page?.title ?? "").trim();
+  // A tab's address label has no whitespace; a real title may start with a
+  // scheme's word ("File:Example.jpg - Wikimedia Commons").
+  if (!title || (ADDRESS_TITLE.test(title) && !/\s/.test(title))) {
+    return "";
+  }
+  // Without its scheme and a leading "www.", as Zen names an untitled page:
+  // the page's host, then nothing or its path, query or fragment. The URL
+  // parser reads an IDN's Unicode host as its own. A local file's label is
+  // its path, then any query or fragment.
+  try {
+    const own = new URL(String(page?.url ?? ""));
+    const bare = host => host.replace(/^www\./i, "");
+    if (own.host && /^[^\s/?#]+(?:[/?#]|$)/.test(title) && bare(new URL(`http://${title}`).host) === bare(own.host)) {
+      return "";
+    }
+    if (own.protocol === "file:" && decodePath(title.split(/[?#]/)[0]) === decodePath(own.pathname)) {
+      return "";
+    }
+  } catch {}
+  return title;
+}
+
+/** A URL path with its escapes decoded, or as it is when they don't decode. */
+function decodePath(path) {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
 }
 
 /**
@@ -3098,7 +3143,7 @@ function chatTime(chat) {
   return Number.isFinite(chat?.activeAt) ? chat.activeAt : 0;
 }
 
-/** What All tasks' search reads of a saved chat: its questions and answers, and its questions' pages' titles and addresses (pageAddress). */
+/** What the directory's search reads of a chat: its questions and answers, and its questions' pages' titles (pageTitle) and addresses (pageAddress). */
 function chatSearchText(chat) {
   const parts = [];
   for (const m of Array.isArray(chat?.messages) ? chat.messages : []) {
@@ -3106,24 +3151,51 @@ function chatSearchText(chat) {
       parts.push(String(m.text ?? ""));
     }
     if (m?.role === "user" && m.page) {
-      parts.push(String(m.page.title ?? ""), pageAddress(m.page.url));
+      parts.push(pageTitle(m.page), pageAddress(m.page.url));
     }
   }
   return parts.join("\n");
 }
 
+// The most page chips a chat's row shows: its newest pages.
+const CHAT_PAGES_SHOWN = 5;
+
 /**
- * An earlier chat as the panel's way back and All tasks show it: named by
- * its first question (an attachment's name for a question of files alone),
- * with the page of its newest question.
+ * The pages a chat's questions were asked on, for its row's chips: each
+ * http(s): or file: page once, by its whole URL (two videos on one path are
+ * two pages), in the order first asked, its newest CHAT_PAGES_SHOWN.
+ * `question` counts the chat's questions (its user messages) from 0, as
+ * chatPageUrl reads it: a saved chat keeps every question, so the count is
+ * the same in a tab's chat and in its saved copy, where hidden steps are
+ * left out.
+ */
+function chatPages(chat) {
+  const pages = [];
+  const seen = new Set();
+  for (const [question, m] of askedOf(chat).entries()) {
+    const url = typeof m.page?.url === "string" ? m.page.url : "";
+    if (!/^(https?|file):/.test(url) || seen.has(url)) {
+      continue;
+    }
+    seen.add(url);
+    pages.push({ question, title: pageTitle(m.page), address: pageAddress(url), file: url.startsWith("file:") });
+  }
+  return pages.slice(-CHAT_PAGES_SHOWN);
+}
+
+/**
+ * A chat as the panel's way back and the directory show it: named by its
+ * first question (an attachment's name for a question of files alone), with
+ * the page of its newest question, and the pages its questions were asked
+ * on (chatPages).
  */
 function earlierEntry(chat) {
   const question =
     askedOf(chat)
       .map(m => oneLine(m.text, 200) || oneLine((Array.isArray(m.files) ? m.files : []).map(file => file?.name).filter(Boolean).join(", "), 200))
       .find(Boolean) || "Chat";
-  const page = chat.page?.url ? { title: String(chat.page.title ?? ""), address: pageAddress(chat.page.url) } : null;
-  return { uid: chat.uid, at: chatTime(chat), question, page };
+  const page = chat.page?.url ? { title: pageTitle(chat.page), address: pageAddress(chat.page.url) } : null;
+  return { uid: chat.uid, at: chatTime(chat), question, page, pages: chatPages(chat) };
 }
 
 /**
@@ -3146,7 +3218,8 @@ function earlierChat(conv, upTo) {
     if (m.role === "user" && m.hidden) {
       parts.push(m.text);
     } else if (m.role === "user") {
-      const on = m.page?.url ? ` (about ${m.page.title ? `"${oneLine(m.page.title, 80)}", ` : ""}${m.page.url})` : "";
+      const title = pageTitle(m.page);
+      const on = m.page?.url ? ` (about ${title ? `"${oneLine(title, 80)}", ` : ""}${m.page.url})` : "";
       parts.push(`The user${on}:\n${m.selection ? `${quoteLines(m.selection)}\n\n` : ""}${m.text}`);
     } else if (m.role === "assistant" && m.text.trim()) {
       parts.push(`You:\n${quoteLines(m.text)}`);
@@ -3303,7 +3376,7 @@ export const AgentService = {
   savedChats: new Map(),
   liveChats: new Map(),
   // Hear when chats went without a tab letting them go (a purge), so the
-  // windows' way back and search re-render (subscribeChats).
+  // windows' way back and directory re-render (subscribeChats).
   chatListeners: new Set(),
   chatsReady: null, // reading CHATS_FILE at startup
   chatsLoaded: false,
@@ -3598,11 +3671,12 @@ export const AgentService = {
     this.saveChatsSoon();
   },
 
-  // An earlier chat is a saved one no tab shows: a chat a tab shows is one
-  // tab-switch away. That's a tab's chat now (liveChats), and one a tab keeps
-  // by its value but hasn't shown since a restart (`held`, the glue's). These
-  // read only what the file keeps, and only for a window whose chats are kept
-  // (the glue's).
+  // An earlier chat is a saved one no tab shows, which the empty Chat view
+  // offers back: a chat a tab shows is one tab-switch away. That's a tab's
+  // chat now (liveChats), and one a tab keeps by its value but hasn't shown
+  // since a restart (`held`, the glue's). The directory lists both kinds
+  // (chats), and a row of a chat a tab shows or keeps selects that tab. All
+  // of these are for a window whose chats are kept (the glue's).
 
   /**
    * The newest earlier chat about the page at `url`, which the empty Chat
@@ -3628,40 +3702,106 @@ export const AgentService = {
   },
 
   /**
-   * The earlier chats All tasks' search finds for `query`, newest first: by
-   * the words of their questions and answers, and their questions' pages'
-   * titles and addresses. None without a query.
+   * The chats the directory lists, newest first: its Recent chats, and its
+   * Chats while the search has a query. Every chat with a question, a tab's
+   * (liveChats) and a saved one alike, a tab's as it would be saved. With a
+   * `query`, those it matches: by the words of their questions and answers,
+   * and their questions' pages' titles and addresses (chatSearchText). Only
+   * for a window whose chats are kept (the glue's).
    *
-   * @param {string} query
-   * @param {Set<string>} [held]  the chats tabs keep
+   * @param {string} [query]
    */
-  earlierChats(query, held = new Set()) {
+  chats(query = "") {
     const needle = String(query ?? "").trim().toLowerCase();
-    if (!needle) {
-      return [];
+    const byUid = new Map();
+    for (const chat of this.savedChats.values()) {
+      if (askedOf(chat).length) {
+        byUid.set(chat.uid, chat);
+      }
     }
-    return [...this.savedChats.values()]
-      .filter(chat => this.isEarlierChat(chat, held) && chatSearchText(chat).toLowerCase().includes(needle))
+    for (const conv of this.liveChats.values()) {
+      if (conv.messages.some(m => m.role === "user")) {
+        byUid.set(conv.uid, serializeChat(conv));
+      }
+    }
+    return [...byUid.values()]
+      .filter(chat => !needle || chatSearchText(chat).toLowerCase().includes(needle))
       .sort((a, b) => chatTime(b) - chatTime(a))
       .map(earlierEntry);
   },
 
   /**
-   * Where the earlier chat `uid` comes back (the glue's openEarlierChat):
-   * `here`, whether `url` is a page one of its questions was asked on, and
-   * `url`, the web page of its newest question for a new tab ("" when it
-   * has none). Null for a chat that is no earlier chat: gone, or a tab shows
-   * it.
+   * The page question `question` of chat `uid` was asked on (counted from 0
+   * among its user messages, as chatPages counts them), for a page link
+   * under a question and a chip on a chat's row: its http(s): or file: URL
+   * as the chat keeps it, else null. Read from `shown`, the chat the window's
+   * panel shows, or with `kept` (a window whose chats are kept) from the
+   * chat a tab shows or the saved one. A private window's chat has no uid:
+   * null reads the shown chat only when it has none either. Never anything
+   * an answer holds: its links stay the glue's openLink, web pages only.
+   *
+   * @param {string|null} uid
+   * @param {number} question
+   * @param {{shown?: object|null, kept?: boolean}} [options]
+   * @returns {string|null}
+   */
+  chatPageUrl(uid, question, { shown = null, kept = false } = {}) {
+    if ((uid !== null && (typeof uid !== "string" || !uid)) || !Number.isSafeInteger(question) || question < 0) {
+      return null;
+    }
+    const chat = shown?.kind === "chat" && shown.uid === uid ? shown : kept && uid ? (this.liveChats.get(uid) ?? this.savedChats.get(uid)) : null;
+    const url = askedOf(chat)[question]?.page?.url;
+    return typeof url === "string" && /^(https?|file):/.test(url) ? url : null;
+  },
+
+  /**
+   * Is `tab` an agent's: one of a zenius task's pages, or in the Agents
+   * Space or a task's own Space? A chat's page link never picks one, so the
+   * user's click can't take a tab from under an agent.
+   *
+   * @param {object} tab  a browser tab
+   */
+  isAgentsTab(tab) {
+    const service = this.zenius();
+    if (!service) {
+      return false;
+    }
+    try {
+      const uuid = tab.getAttribute("zen-workspace-id");
+      return (
+        !!service.pages.forTab(tab) ||
+        !!service.spaces.isAgentsSpace?.(uuid) ||
+        (service.spaces.records?.() ?? []).some(rec => !rec.gone && rec.uuid === uuid && rec.kind === "task")
+      );
+    } catch {
+      return false;
+    }
+  },
+
+  /**
+   * Where the earlier chat `uid` comes back (the glue's openChat): `here`,
+   * whether `url` is a page one of its questions was asked on, and `url`,
+   * the web page of its newest question for a new tab ("" when it has
+   * none: a chat whose questions were on local files alone comes back on an
+   * empty tab, and opens no file). With `question`, a chip's: that
+   * question's page, a local file's too, `here` only on that very page.
+   * Null for a chat that is no earlier chat (gone, or a tab shows it), or a
+   * question with no such page.
    *
    * @param {string} uid
    * @param {string} url  the selected tab's
    * @param {Set<string>} [held]  the chats tabs keep
+   * @param {{question?: number|null}} [options]
    * @returns {{here: boolean, url: string}|null}
    */
-  earlierChatPlace(uid, url, held = new Set()) {
+  earlierChatPlace(uid, url, held = new Set(), { question = null } = {}) {
     const chat = typeof uid === "string" ? this.savedChats.get(uid) : null;
     if (!chat || !this.isEarlierChat(chat, held)) {
       return null;
+    }
+    if (question !== null) {
+      const page = this.chatPageUrl(uid, question, { kept: true });
+      return page ? { here: url === page, url: page } : null;
     }
     const key = pageKey(url);
     const pages = askedOf(chat).map(m => m.page?.url).filter(page => pageKey(page));
@@ -3795,8 +3935,9 @@ export const AgentService = {
         this.dropChatFetches(chat);
       }
     }
-    // The way back's line and All tasks' rows go now, not at their next
-    // render: a cleared chat's question stayed on the screen (the observe layer).
+    // The way back's line and the directory's rows and chips go now, not at
+    // their next render: a cleared chat's question stayed on the screen (the
+    // observe layer).
     for (const listener of [...this.chatListeners]) {
       try {
         listener();
@@ -5153,12 +5294,13 @@ export const AgentService = {
     const service = this.zenius();
     try {
       return service.pages.tabsOf(rec).map(tab => {
-        const browser = tab.linkedBrowser;
+        const url = tab.linkedBrowser?.currentURI?.spec ?? "";
         return {
           tab,
           label: service.pages.forTab(tab)?.label ?? null,
-          title: tab.label,
-          url: browser?.currentURI?.spec ?? "",
+          // An untitled page's tab label is its URL, which may hold a token.
+          title: pageTitle({ url, title: tab.label }),
+          url,
           image: tab.image || tab.getAttribute("image") || "",
         };
       });

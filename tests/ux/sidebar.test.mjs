@@ -738,22 +738,38 @@ test("with the pref unset and no config.json of the user's own, the sidebar offe
   }
 });
 
-test("Chat mode: the panel is about the tab in view, and its header shows only the page's title", async () => {
+test("Chat mode: the panel is about the tab in view; its header shows the page's title, its tooltip the title and the address with no query or fragment, and the directory's button, for the chats and the tasks", async () => {
   await useMock();
   const out = await chrome(`
-    const tab = await S.openTab(${JSON.stringify(`${www()}/article.html`)});
+    const tab = await S.openTab(${JSON.stringify(`${www()}/article.html?token=SECRET-HEADER#part`)});
     await S.openPanel();
     win.ucAgentSidebar.setMode("chat");
     const doc = S.panelDoc();
     await S.until(() => doc.documentElement.dataset.mode === "chat");
     const title = doc.getElementById("title")?.textContent ?? null;
-    const res = { mode: doc.documentElement.dataset.mode, title, page: tab.linkedBrowser.contentTitle, dir: !!doc.getElementById("dir") && !doc.getElementById("dir").hidden };
+    const dir = doc.getElementById("dir");
+    const res = {
+      mode: doc.documentElement.dataset.mode,
+      title,
+      tip: doc.getElementById("title")?.title ?? null,
+      page: tab.linkedBrowser.contentTitle,
+      dir: !!dir && !dir.hidden && dir.getClientRects().length > 0,
+      label: dir?.getAttribute("aria-label") ?? null,
+      dirTip: dir?.title ?? null,
+    };
+    win.ucAgentSidebar.setMode("work");
+    await S.until(() => doc.documentElement.dataset.mode === "work");
+    res.work = { label: dir?.getAttribute("aria-label") ?? null, dirTip: dir?.title ?? null };
+    win.ucAgentSidebar.setMode("chat");
     win.gBrowser.removeTab(tab, { animate: false });
     return res;
   `);
   assert.equal(out.mode, "chat");
   assert.equal(out.title, out.page);
-  assert.equal(out.dir, false, "the directory's button is Work's only");
+  assert.equal(out.tip, `${out.page}\n${www()}/article.html`, "the tooltip's address has no query or fragment, which may hold a token");
+  assert.equal(out.dir, true, "the directory's button is Chat's too");
+  assert.deepEqual({ label: out.label, dirTip: out.dirTip }, { label: "Chats and tasks", dirTip: "Chats and tasks" });
+  assert.deepEqual(out.work, { label: "All tasks", dirTip: "All tasks" }, "Work's is the tasks'");
 });
 
 // zenius's hover and drag (fewer reloads, part 1), and its emulate_focus
@@ -8014,7 +8030,9 @@ test("an answer can't pass for the panel's own parts: no id or class from it, li
     "",
     '<p id="send">Send</p> <span class="host">fake.example</span>',
     "",
-    `[bank.example](https://evil.example/login), [https://docs.example/page](https://docs.example/page), [write to us](mailto:someone@example.com) and [this page](${www()}/article.html)`,
+    `[bank.example](https://evil.example/login), [https://docs.example/page](https://docs.example/page), [write to us](mailto:someone@example.com), [a local file](file:///etc/hosts) and [this page](${www()}/article.html)`,
+    "",
+    '<button class="meta-link">Open the page (spoof)</button>',
     "",
     "```py",
     "print(1)",
@@ -8044,6 +8062,9 @@ test("an answer can't pass for the panel's own parts: no id or class from it, li
         sends: doc.querySelectorAll("#send").length,
         links,
         mailto: body.textContent.includes("write to us"),
+        file: body.textContent.includes("a local file"),
+        // A question's page link is the panel's alone.
+        pageLinks: [...body.querySelectorAll(".meta-link, button")].filter(el => !el.closest(".actions")).length,
         save: body.querySelector(".code button.save")?.title ?? null,
         openedUrl,
         panel: doc.URL,
@@ -8061,6 +8082,8 @@ test("an answer can't pass for the panel's own parts: no id or class from it, li
     { href: `${www()}/article.html`, title: `${www()}/article.html`, host: new URL(www()).host },
   ]);
   assert.equal(out.mailto, true, "a mailto: link is its text");
+  assert.equal(out.file, true, "a file: link is its text: only a question's page link opens a local file");
+  assert.equal(out.pageLinks, 0, "an answer has no page link of its own, nor a button");
   assert.equal(out.save, "Save as .py");
   assert.equal(out.openedUrl, `${www()}/article.html`, "the user's click opens the link in a new tab");
   assert.match(out.panel, /panel\.html$/);

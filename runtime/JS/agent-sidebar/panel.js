@@ -15,7 +15,7 @@ import { copyText, extensionFor, fileName, saveText } from "./saving.mjs";
 import { mountFeedback } from "./feedback.mjs";
 import { isolated, setLabelled } from "./labels.mjs";
 
-const { AgentService, USER_SEND, editLossText, isCredentialAsk, MODEL_OPTION, EFFORT_OPTIONS, optionValues, concreteModel, modelGeneration, newestModels, STATE_LABELS, age, ago, remoteSource, remoteEnd, accountsLeftLine, taskName, SCRIPT_LINES_FIRST } = ChromeUtils.importESModule(
+const { AgentService, USER_SEND, editLossText, isCredentialAsk, MODEL_OPTION, EFFORT_OPTIONS, optionValues, concreteModel, modelGeneration, newestModels, STATE_LABELS, age, ago, pageAddress, pageTitle, remoteSource, remoteEnd, accountsLeftLine, taskName, SCRIPT_LINES_FIRST } = ChromeUtils.importESModule(
   new URL("AgentService.sys.mjs", import.meta.url).href
 );
 const { ENDED_TEXT, replyLine, sourceParts } = ChromeUtils.importESModule(new URL("external.sys.mjs", import.meta.url).href);
@@ -471,8 +471,38 @@ function addCodeActions(body) {
   }
 }
 
+/**
+ * A Chat question's page link, or null: on a question that attached its
+ * page, or was asked on another page than the question before it. The link
+ * shows the page's address (pageAddress: no query or fragment, which may hold
+ * a token; a local file's name) and title (pageTitle); a click opens the page
+ * as the chat keeps it (the messages' click handler, the glue's
+ * openChatPage).
+ */
+function pageLinkOf(message) {
+  const url = message.page?.url;
+  const index = conv?.kind === "chat" ? conv.messages.indexOf(message) : -1;
+  if (index < 0 || message.hidden || typeof url !== "string" || !/^(https?|file):/.test(url)) {
+    return null;
+  }
+  const before = conv.messages.slice(0, index).findLast(m => m.role === "user" && m.page?.url);
+  if (!message.attached && before?.page.url === url) {
+    return null;
+  }
+  return { address: pageAddress(url), title: pageTitle(message.page) };
+}
+
+/** One of a question's page link buttons (pageLinkOf). */
+function pageLinkButton(link, className = "") {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = `meta-link ${className}`.trim();
+  button.title = [link.title, link.address].filter(Boolean).join("\n");
+  return button;
+}
+
 /** A question: where it came from, the passage it is about, its files, its
- * text, and a button to edit it. */
+ * text, its page and a link to it, and a button to edit it. */
 function fillQuestion(el, message) {
   const parts = [];
   if (message.steered) {
@@ -502,23 +532,36 @@ function fillQuestion(el, message) {
     parts.push(row);
   }
   parts.push(div("text", message.text));
+  const link = pageLinkOf(message);
   if (message.attached) {
     // One phrase, the page's title quoted as the cards quote names: 'Page
     // “Flights to Tokyo” attached'. The title sits in its own isolate, as a
-    // step's quoted names do.
+    // step's quoted names do. With a page link, the phrase is one too. A
+    // title that is the page's address isn't one (pageTitle).
     const what = message.attached.kind === "pdf" ? "PDF" : "Page";
     const how = message.attached.update ? "updated" : "attached";
     const cut = message.attached.truncated ? ", truncated" : "";
-    const title = message.page?.title?.trim() ?? "";
+    const title = pageTitle(message.page);
     const meta = div("meta");
+    const phrase = link ? pageLinkButton(link) : meta;
+    if (link) {
+      meta.append(phrase);
+    }
     if (title) {
       const name = span("meta-title", title);
       name.dir = "auto";
-      meta.append(`${what} “`, name, `” ${how}${cut}`);
+      phrase.append(`${what} “`, name, `” ${how}${cut}`);
     } else {
-      meta.textContent = `${what} ${how}${cut}`;
+      phrase.textContent = `${what} ${how}${cut}`;
     }
     parts.push(meta);
+  }
+  if (link) {
+    const row = div("meta-url-row");
+    const address = pageLinkButton(link, "meta-url");
+    address.textContent = `↗ ${link.address}`;
+    row.append(address);
+    parts.push(row);
   }
   parts.push(actionRow([["edit", "Edit"]]));
   el.replaceChildren(...parts);
@@ -1971,7 +2014,11 @@ function renderBinding() {
   }
   els.toChat.setAttribute("aria-pressed", String(!work));
   els.toWork.setAttribute("aria-pressed", String(work));
-  els.dir.hidden = !work;
+  // The directory, from either mode: from Chat, with the chats, where the
+  // window keeps them.
+  const dirLabel = !work && glue.keepsChats ? "Chats and tasks" : "All tasks";
+  els.dir.title = dirLabel;
+  els.dir.setAttribute("aria-label", dirLabel);
   els.favicon.hidden = work;
   if (work) {
     // The task's state is the directory's to show; hovering the title says it too.
@@ -1987,7 +2034,10 @@ function renderBinding() {
     endRename({ keep: true, render: false });
     const info = glue.pageInfo();
     els.title.textContent = info.title;
-    els.title.title = info.url ? `${info.title}\n${info.url}` : info.title;
+    // The address with no query or fragment, which may hold a token; not
+    // twice, for a page named by its address.
+    const address = pageAddress(info.url);
+    els.title.title = address && address !== info.title ? `${info.title}\n${address}` : info.title;
     setFavicon(info.image);
   }
   // A remote task that ended says why under its last answer (the observe layer's
@@ -2065,9 +2115,9 @@ els.toWork.addEventListener("click", () => {
 els.dir.addEventListener("click", () => glue.toggleDirectory());
 // The way back's Open: the earlier chat comes back on this tab, ready for a
 // question. One a tab took meanwhile isn't offered any more.
-els.earlierOpen.addEventListener("click", () => {
+els.earlierOpen.addEventListener("click", async () => {
   const uid = els.earlier.dataset.chat;
-  if (uid && glue.openEarlierChat?.(uid)) {
+  if (uid && (await glue.openChat?.(uid))) {
     els.input.focus();
   } else {
     renderEarlier();
@@ -2974,6 +3024,7 @@ function startEditing(el) {
   editor.append(buttons);
   el.querySelector(":scope > .text").replaceWith(editor);
   el.querySelector(":scope > .meta")?.remove();
+  el.querySelector(":scope > .meta-url-row")?.remove();
   el.querySelector(":scope > .actions")?.remove();
   el.classList.add("editing");
   const grow = () => {
@@ -3113,6 +3164,20 @@ els.messages.addEventListener("click", event => {
     }
     return;
   }
+  // A question's page link, on the user's own click: the page it was asked
+  // on, which the glue reads from the chat (openChatPage), never from the
+  // panel. The question counts among the chat's questions as they are now:
+  // one dropped before it since it showed has moved it up.
+  const pageLink = event.target.closest(".msg.user button.meta-link");
+  if (pageLink) {
+    event.preventDefault();
+    const message = messageOf.get(pageLink.closest(".msg"));
+    const question = message ? (conv?.messages.filter(m => m.role === "user").indexOf(message) ?? -1) : -1;
+    if (event.isTrusted && question >= 0) {
+      glue.openChatPage?.(conv.uid, question);
+    }
+    return;
+  }
   // Links in answers open in a new tab, never inside the panel, and only on
   // the user's own click.
   const link = event.target.closest("a[href]");
@@ -3196,7 +3261,8 @@ function hostOf(tab) {
   try {
     host = uri?.displayHost || "";
   } catch {}
-  return host || uri?.spec || tab.label || "";
+  // Not the whole URL, whose query or fragment may hold a token.
+  return host || pageAddress(uri?.spec ?? "") || tab.label || "";
 }
 
 /** The shown task's tab for the card, and whether the agent works on it; null without one. */
@@ -3286,7 +3352,9 @@ function renderLive() {
   fillSource(els.liveSrc, from ?? "");
   els.liveText.textContent =
     held === "takeover" ? `You have control on ${host}` : held ? `Waiting for you on ${host}` : live ? `Live on ${host}` : host;
-  els.liveText.title = [tab.label, tab.linkedBrowser?.currentURI?.spec].filter(Boolean).join("\n");
+  // The page's title and address, neither its whole URL (pageTitle, pageAddress).
+  const spec = tab.linkedBrowser?.currentURI?.spec ?? "";
+  els.liveText.title = [pageTitle({ url: spec, title: tab.label }), pageAddress(spec)].filter(Boolean).join("\n");
   els.watch.hidden = watching;
   els.watchHint.hidden = !watching;
   // After a refusal, zenius's card on the page holds the user's choices, with

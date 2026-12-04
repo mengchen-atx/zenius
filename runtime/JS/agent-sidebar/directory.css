@@ -463,3 +463,19 @@
 .asb-dir-tab:hover {
   color: var(--asb-fg);
 }
+
+/* A chat's chip: an arrow, as the panel's page link has, where a task's tab
+ * has its favicon. */
+.asb-dir-tab > .asb-dir-go {
+  flex: none;
+  width: 12px;
+  text-align: center;
+}
+
+/* Under Recent chats: how many more chats the search finds. In line with
+ * the rows' names, after the dot. */
+.asb-dir-more {
+  color: var(--asb-muted);
+  font-size: 11.5px;
+  padding: 1px 8px 5px 23px;
+}

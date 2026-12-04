@@ -423,7 +423,7 @@ test("an ended scope makes nothing more: createConversation and createTask refus
   assert.equal(out.userTail, false, "a self-check task's error doesn't name the user's agent's exit");
 });
 
-test("the self-check window lists none of the user's earlier chats (Chat's way back; its shots must never show the user's chats): its glue offers none, its panel's empty Chat view has no line for one, and its All tasks' search lists none, where the user's own window's search lists it", async () => {
+test("the self-check window lists none of the user's chats (Chat's way back and the directory's; its shots must never show the user's chats): its glue offers and opens none, its panel's empty Chat view has no line for one, and its drawer, opened from Chat, is the tasks' with no Recent chats, and its search lists none, where the user's own window's search lists it", async () => {
   const out = await h.call("dev.evalChrome", {
     code: `${HARNESS}
       // An earlier chat of the user's: saved, and shown by no tab.
@@ -443,7 +443,7 @@ test("the self-check window lists none of the user's earlier chats (Chat's way b
       };
       const listed = w => ({
         rows: w.document.querySelectorAll("#zenius-sidebar-directory .asb-dir-row[data-chat]").length,
-        group: !!w.document.querySelector('#zenius-sidebar-directory .asb-dir-group[data-group="chats"]'),
+        group: !!w.document.querySelector('#zenius-sidebar-directory .asb-dir-group[data-group="chats"], #zenius-sidebar-directory .asb-dir-group[data-group="recent"]'),
       });
       const res = {};
       try {
@@ -451,7 +451,7 @@ test("the self-check window lists none of the user's earlier chats (Chat's way b
         try {
           await SC.prepare(w);
           const wg = w.ucAgentSidebar;
-          const opened = await wg.openEarlierChat?.(uid);
+          const opened = await wg.openChat?.(uid);
           res.glue = { offer: wg.earlierChat?.() ?? null, opened: opened ?? false, keeps: !!wg.keepsChats, live: A.liveChats.has(uid) };
           wg.setMode("chat");
           const pdoc = w.document.getElementById("sidebar").contentDocument;
@@ -461,6 +461,8 @@ test("the self-check window lists none of the user's earlier chats (Chat's way b
           res.panel = { there: !!line, shown: !!line && line.getClientRects().length > 0 };
           wg.toggleDirectory();
           await until(() => wg.directoryOpen && field(w));
+          await new Promise(r => win.setTimeout(r, 300));
+          res.recent = { ...listed(w), title: w.document.querySelector("#zenius-sidebar-directory .asb-dir-title")?.textContent ?? null };
           search(w, mark);
           await new Promise(r => win.setTimeout(r, 300));
           res.search = listed(w);
@@ -490,6 +492,7 @@ test("the self-check window lists none of the user's earlier chats (Chat's way b
   });
   assert.deepEqual(out.glue, { offer: null, opened: false, keeps: false, live: false }, "the self-check window's glue offers no earlier chat, and opens none");
   assert.deepEqual(out.panel, { there: true, shown: false }, "its empty Chat view has no line for one");
-  assert.deepEqual(out.search, { rows: 0, group: false }, "its All tasks' search lists no earlier chat");
+  assert.deepEqual(out.recent, { rows: 0, group: false, title: "Work" }, "its drawer, opened from Chat, is the tasks' alone, with no Recent chats");
+  assert.deepEqual(out.search, { rows: 0, group: false }, "its search lists no chat");
   assert.deepEqual(out.control, { rows: 1, group: true }, "where the user's own window lists it");
 });
