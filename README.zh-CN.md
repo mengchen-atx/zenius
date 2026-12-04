@@ -48,12 +48,13 @@ zen(ius) 支持 macOS 和 Linux，配合 Zen 1.24 使用。我们每天在 macOS
 
 ### 1. 安装
 
-下面每种安装方式都需要先装好 [Zen](https://zen-browser.app) 和 [Node.js](https://nodejs.org) 22.3 或更高版本。Zen 的 Agent 侧边栏还需要 Claude Code 或 Codex：装成命令，并且已经登录。在终端里：
+下面每种安装方式都需要先装好 [Zen](https://zen-browser.app) 和 [Node.js](https://nodejs.org) 22.3 或更高版本。Zen 的 Agent 侧边栏还需要 Claude Code、Codex 或 Gemini：装成命令，并且已经登录。在终端里：
 
 - **Claude Code：** `curl -fsSL https://claude.ai/install.sh | bash`，macOS 上也可以用 `brew install --cask claude-code`。然后运行 `claude`，按浏览器里的提示登录。
 - **Codex：** `curl -fsSL https://chatgpt.com/codex/install.sh | sh`，也可以用 `npm install -g @openai/codex`，macOS 上还可以用 `brew install --cask codex`。然后运行 `codex`，选 **Sign in with ChatGPT**。
+- **Gemini：** Google 的 Antigravity CLI，`curl -fsSL https://antigravity.google/cli/install.sh | bash`。然后运行 `agy`，选 **Google OAuth** 登录。
 
-侧边栏先在 `~/.local/bin` 里找 `claude` 和 `codex`（两家的安装程序都装到这里），再找 `~/.claude/local`、`/opt/homebrew/bin`、`/usr/local/bin`、npm 的全局目录（`~/.npm-global`、Volta、Bun、nvm），最后是 Zen 启动时的 `PATH`。在 Mac 上，从程序坞、访达或聚焦打开的 Zen 拿不到你 shell 里的 `PATH`，所以只有 shell 找得到的 `claude` 或 `codex`（比如经 fnm、asdf、mise 或别的 npm 目录装的），侧边栏找不到；两家的安装程序和 Homebrew 都把命令放在侧边栏会找的地方。桌面 App 里自带的那一份不算，因为 App 的登录只给它自己那份用。两个都没装时，侧边栏会告诉你装什么；之后再装的它也能找到，不用重装 zen(ius)。
+侧边栏先在 `~/.local/bin` 里找 `claude`、`codex` 和 `agy`（各家的安装程序都装到这里），再找 `~/.claude/local`、`/opt/homebrew/bin`、`/usr/local/bin`、npm 的全局目录（`~/.npm-global`、Volta、Bun、nvm），最后是 Zen 启动时的 `PATH`。在 Mac 上，从程序坞、访达或聚焦打开的 Zen 拿不到你 shell 里的 `PATH`，所以只有 shell 找得到的 `claude`、`codex` 或 `agy`（比如经 fnm、asdf、mise 或别的 npm 目录装的），侧边栏找不到；各家的安装程序和 Homebrew 都把命令放在侧边栏会找的地方。桌面 App 里自带的那一份不算，因为 App 的登录只给它自己那份用。一个都没装时，侧边栏会告诉你装什么；之后再装的它也能找到，不用重装 zen(ius)。
 
 任选一种方式安装 zen(ius)：
 
@@ -109,7 +110,7 @@ npx skills add zhuconv/zenius
 
 ### 2. 跑第一个任务
 
-**在 Zen 的侧边栏里。** 按 ⌘⇧A（Linux 上是 Ctrl+Shift+A）打开 Agent 侧边栏。它运行的是你已经装好的 Claude Code 或 Codex，所以请先像在终端里一样登录其中一个。点 **+ New task**，或者在地址栏输入 `>` 再写上你的任务，例如：
+**在 Zen 的侧边栏里。** 按 ⌘⇧A（Linux 上是 Ctrl+Shift+A）打开 Agent 侧边栏。它运行的是你已经装好的 Claude Code、Codex 或 Gemini，所以请先像在终端里一样登录其中一个。点 **+ New task**，或者在地址栏输入 `>` 再写上你的任务，例如：
 
 ```
 > 在 GitHub 上找出 star 最多的三个 Rust Web 框架，比较它们的最新版本
@@ -150,7 +151,7 @@ zen(ius) 没有账号，没有自己的服务器，也没有遥测。Agent 通�
 | **随时观看，随时接管** | 打开 Agents Space，或在侧边栏的实时卡片上点 Watch，就能在真实页面上看到 Agent 的光标和每个动作的说明。你在那里一点击或打字，zen(ius) 就会问你是否要接管，之后 Agent 会等你按 Resume agent。 |
 | **写代码，而不是一下下点** | Agent 用 zen(ius) 的 API 写简短的 JavaScript：一段脚本就能在一次调用里打开页面、填写、点击、等待、读取，而不是每一步都要一条命令、再看一次页面。 |
 | **任何 Agent：CLI、SDK 或 MCP** | 能运行命令的程序都能用 `zenius nodejs` 驱动 zen(ius)，Node 程序可以直接引入 SDK，`zenius mcp` 则把同样的步骤做成 MCP 工具，每一步都显示成一行看得懂的文字（`Open …`、`Click "…"`）。 |
-| **Zen 侧边栏里的 Agent** | 按 ⌘⇧A 就能在侧边栏里打开 Claude Code 或 Codex。Chat 针对你正在看的页面回答问题；Work 在自己的标签页里执行任务，每一步一行，并附上它所在页面的实时画面。侧边栏里的 Agent 能用浏览器和网页搜索，但没有 shell，也不能写文件。 |
+| **Zen 侧边栏里的 Agent** | 按 ⌘⇧A 就能在侧边栏里打开 Claude Code、Codex 或 Gemini。Chat 针对你正在看的页面回答问题；Work 在自己的标签页里执行任务，每一步一行，并附上它所在页面的实时画面。侧边栏里的 Agent 能用浏览器和网页搜索，但没有 shell，也不能写文件。 |
 | **所有任务一目了然** | 侧边栏会列出所有 zen(ius) 任务，不管是谁发起的：侧边栏自己、你终端里的 Agent，还是一段脚本，并注明每个任务的来源。在那里停止某个任务，它的 Agent 下一步就会收到明确的停止。 |
 | **基于证据的安全，平时不打扰** | zen(ius) 信任 Agent，在出现证据之前不挡你的路。如果 Agent 的代码在页面里留下了可能截获你输入的东西，在你使用这个页面之前，它会被重新加载成干净的版本。上了 Safe Browsing 名单的页面，或被 Agent 标记的页面，会给你显示警告。Agent 操作时，你保存的登录信息和银行卡不会自动填入；你接管标签页时填入的密码、银行卡信息和一次性验证码，在 Agent 拿回这个标签页之前会被清除。 |
 

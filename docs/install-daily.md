@@ -226,11 +226,12 @@ details.
   Undo puts them back exactly. The sidebar's settings (`uc.agent-sidebar.*`)
   and the user's other scripts stay as they are. zenius writes nothing into
   `~/.claude` or `~/.codex`.
-- **Its agents** are the user's own Claude Code and Codex. A `config.json`
-  in `~/Library/Application Support/zenius-agent-sidebar/` names them, and
-  wins; the sidebar only reads it. Without one, the sidebar uses adapters in
-  `~/.zenius/agents`, which the release's installer puts there (From a
-  release, below); steps 1 to 4 don't.
+- **Its agents** are the user's own Claude Code, Codex and Gemini. A
+  `config.json` in `~/Library/Application Support/zenius-agent-sidebar/`
+  names them, and wins; the sidebar only reads it. Without one, the sidebar
+  runs Claude Code and Codex through adapters in `~/.zenius/agents`, which
+  the release's installer puts there (From a release, below); steps 1 to 4
+  don't. Gemini is Google's Antigravity CLI, `agy`, which needs no adapter.
 - **Chat and Work.** Chat is one conversation per tab, about its page. Work
   binds a chat to a zenius task instead of a tab. The agent works in a task
   of its own in the Agents Space, and the chat follows that task's tabs and
@@ -268,7 +269,7 @@ ls /Applications/Zen.app/Contents/Resources/config.js
 P=~/Library/"Application Support"/zen/Profiles/"<profile>"
 ls "$P"/chrome/utils/boot.sys.mjs
 grep -n "inSafeMode" "$P"/chrome/utils/boot.sys.mjs
-command -v claude codex                         # on the Terminal's PATH; the sidebar's folders are below
+command -v claude codex agy                     # on the Terminal's PATH; the sidebar's folders are below
 ```
 
 `<profile>` is the folder of the profile Zen opens, which `about:support`
@@ -285,23 +286,23 @@ Two Nodes:
 
 The sidebar's agents: installed from a release (below), without a
 `config.json` of the user's own (see "The agent's sidebar" above), the
-sidebar runs the user's Claude Code or Codex, so one of them must be
-installed as a command and signed in (`claude` or `codex`, run once in
-Terminal). It looks in `~/.local/bin`, where both vendors' installers put
-them, then in `~/.claude/local`, `/opt/homebrew/bin`, `/usr/local/bin`,
-npm's global folders (`~/.npm-global`, Volta, Bun, nvm) and the `PATH`
-Zen started with. On a Mac, a Zen opened from the Dock, Finder or
-Spotlight starts with launchd's `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`),
-not the Terminal's: that adds nothing, and a CLI that only the Terminal's
-`PATH` reaches (fnm, asdf, mise, or an npm prefix not listed) isn't
-found, though `command -v` above finds it. The vendors' installers and
-Homebrew put the command in a folder the sidebar searches. A desktop
-app's own copy isn't used. With neither,
+sidebar runs the user's Claude Code, Codex or Gemini, so one of them must
+be installed as a command and signed in (`claude`, `codex` or `agy`, run
+once in Terminal). It looks in `~/.local/bin`, where the vendors'
+installers put them, then in `~/.claude/local`, `/opt/homebrew/bin`,
+`/usr/local/bin`, npm's global folders (`~/.npm-global`, Volta, Bun, nvm)
+and the `PATH` Zen started with. On a Mac, a Zen opened from the Dock,
+Finder or Spotlight starts with launchd's `PATH`
+(`/usr/bin:/bin:/usr/sbin:/sbin`), not the Terminal's: that adds nothing,
+and a CLI that only the Terminal's `PATH` reaches (fnm, asdf, mise, or an
+npm prefix not listed) isn't found, though `command -v` above finds it.
+The vendors' installers and Homebrew put the command in a folder the
+sidebar searches. A desktop app's own copy isn't used. With none of them,
 nothing here stops: the sidebar says what to install, and it finds one
 installed later without reinstalling zenius. The vendors' commands are in
 the README's step 1. Steps 1 to 4 add no adapters, so after them, without
-a `config.json`, the sidebar asks for zenius's installer again, with a CLI
-or without.
+a `config.json`, the sidebar offers Gemini alone, where `agy` is found,
+and otherwise asks for zenius's installer again, with a CLI or without.
 
 The `grep` should print a line with `!Services.appinfo.inSafeMode`, as in
 the copy zenius tests with
