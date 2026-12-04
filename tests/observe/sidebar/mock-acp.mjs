@@ -14,12 +14,28 @@
 // sends an error notice instead (the sidebar), as claude-agent-acp's v2
 // sends an API error.
 // --no-close: an agent that declares no sessionCapabilities.close.
-//   node mock-acp.mjs LOG [--no-close]
+// --gemini: agy 1.5's ACP server in the shapes agy 1.5.21 sends: its name
+// and version (MOCK_AGY_VERSION, else 1.5.21), the _meta capability that
+// takes a system prompt, a mode option that starts as MOCK_AGY_MODE (else
+// "default") and set_config_option changes, and a call named agy's way
+// (PERMISSION:mcp_zenius_docs, PERMISSION:run_command), which agy shows
+// before it asks. MODE:<id> in a prompt switches the session's mode before
+// the answer, as agy would tell its client. READ:<name> reads a file of the
+// session's folder as agy's read_file shows it, titled by its path from the
+// process's folder. agy's own arguments follow --gemini, as a wrapper named
+// agy passes them.
+//   node mock-acp.mjs LOG [--no-close] [--gemini ...agy's arguments]
 import { appendFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import { createInterface } from "node:readline";
 
 const LOG = process.argv[2];
 const NO_CLOSE = process.argv.includes("--no-close");
+const GEMINI = process.argv.includes("--gemini");
+const MODES = ["default", "accept-edits", "auto", "plan"];
+const modes = new Map(); // each session's mode, for --gemini
+const picked = new Map(); // "<session> <option>" -> its value, for --gemini
+const folders = new Map(); // each session's cwd, for --gemini's READ
 const log = entry => appendFileSync(LOG, JSON.stringify({ pid: process.pid, ...entry }) + "\n");
 const send = message => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
 
@@ -37,18 +53,25 @@ function answer(id, result) {
 async function ask(sessionId, tool) {
   const id = nextId++;
   const outcome = new Promise(resolve => waiting.set(id, resolve));
-  const toolCall = { toolCallId: `t${id}`, title: tool, kind: "execute", rawInput: {}, _meta: { claudeCode: { toolName: tool } } };
-  send({ method: "session/update", params: { sessionId, update: { sessionUpdate: "tool_call", status: "pending", ...toolCall } } });
+  const toolCall = GEMINI
+    ? { toolCallId: `call_${id}`, name: tool, title: `Run ${tool}`, kind: "other", rawInput: { toolSummary: "A call", topic: "agents" } }
+    : { toolCallId: `t${id}`, title: tool, kind: "execute", rawInput: {}, _meta: { claudeCode: { toolName: tool } } };
+  send({ method: "session/update", params: { sessionId, update: { sessionUpdate: "tool_call", status: GEMINI ? "in_progress" : "pending", ...toolCall } } });
   send({
     id,
     method: "session/request_permission",
     params: {
       sessionId,
-      toolCall,
-      options: [
-        { optionId: "allow", name: "Allow", kind: "allow_once" },
-        { optionId: "reject", name: "Reject", kind: "reject_once" },
-      ],
+      toolCall: GEMINI ? { sessionUpdate: "tool_call", status: "pending", ...toolCall } : toolCall,
+      options: GEMINI
+        ? [
+            { optionId: "allow", name: "Allow", kind: "allow_once" },
+            { optionId: "deny", name: "Deny", kind: "reject_once" },
+          ]
+        : [
+            { optionId: "allow", name: "Allow", kind: "allow_once" },
+            { optionId: "reject", name: "Reject", kind: "reject_once" },
+          ],
     },
   });
   // A sidebar that never answers fails the test instead of hanging it.
@@ -78,15 +101,66 @@ async function prompt(id, params) {
       },
     });
   }
+  const mode = GEMINI ? /\bMODE:(\S+)/.exec(text) : null;
+  if (mode) {
+    modes.set(params.sessionId, mode[1]);
+    send({ method: "session/update", params: { sessionId: params.sessionId, update: { sessionUpdate: "current_mode_update", currentModeId: mode[1] } } });
+    send({ method: "session/update", params: { sessionId: params.sessionId, update: { sessionUpdate: "config_option_update", configOptions: geminiOptions(params.sessionId) } } });
+    // Time for the sidebar to stop this process before the answer.
+    await new Promise(resolve => setTimeout(resolve, 3000));
+  }
   if (wanted) {
     const result = await ask(params.sessionId, wanted[1]);
     reply = `permission outcome: ${JSON.stringify(result?.outcome ?? null)}`;
+  }
+  const read = GEMINI ? /\bREAD:(\S+)/.exec(text) : null;
+  if (read) {
+    const path = join(folders.get(params.sessionId) ?? process.cwd(), read[1]);
+    const call = { toolCallId: `call_${nextId++}`, title: `File ${relative(process.cwd(), path)}`, kind: "read", rawInput: { Path: path }, locations: [{ path }] };
+    send({ method: "session/update", params: { sessionId: params.sessionId, update: { sessionUpdate: "tool_call", status: "in_progress", ...call } } });
+    send({ method: "session/update", params: { sessionId: params.sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: call.toolCallId, status: "completed" } } });
   }
   send({
     method: "session/update",
     params: { sessionId: params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } } },
   });
   answer(id, { stopReason: "end_turn" });
+}
+
+/** agy 1.5.21's session options, with the session's mode. */
+function geminiOptions(sessionId) {
+  const select = (id, name, start, choices) => ({
+    id,
+    name,
+    category: id,
+    type: "select",
+    currentValue: picked.get(`${sessionId} ${id}`) ?? start,
+    options: choices.map(([value, label]) => ({ value, name: label ?? value })),
+  });
+  return [
+    select("model", "Model", "gemini-4-neon", [
+      ["gemini-4-neon", "Gemini 4 Neon"],
+      ["gemini-4-carbon", "Gemini 4 Carbon"],
+      ["gemini-3-pro", "Gemini 3 Pro"],
+      ["gemini-pro-orchestrator", "Gemini Pro Orchestrator"],
+      ["claude-opus-5-5", "Claude Opus 5.5"],
+      ["claude-sonnet-4-6", "Claude Sonnet 4.6"],
+    ]),
+    select("thought_level", "Thinking Level", "high", [["low"], ["medium"], ["high"], ["xhigh"]]),
+    { ...select("mode", "Mode", "default", MODES.map(id => [id])), currentValue: modes.get(sessionId) },
+  ];
+}
+
+/** What agy answers a session it opens or reopens. */
+function geminiSession(sessionId) {
+  if (!modes.has(sessionId)) {
+    modes.set(sessionId, process.env.MOCK_AGY_MODE || "default");
+  }
+  return {
+    sessionId,
+    modes: { currentModeId: modes.get(sessionId), availableModes: MODES.map(id => ({ id, name: id })) },
+    configOptions: geminiOptions(sessionId),
+  };
 }
 
 createInterface({ input: process.stdin }).on("line", line => {
@@ -107,20 +181,50 @@ createInterface({ input: process.stdin }).on("line", line => {
     case "initialize": {
       const declared = message.params?.clientCapabilities?.session?.notices;
       notices = typeof declared === "object" && declared !== null && !Array.isArray(declared);
-      answer(message.id, {
-        protocolVersion: 1,
-        agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, fork: {}, ...(NO_CLOSE ? {} : { close: {} }) } },
-        agentInfo: { name: "mock-acp", version: "1" },
-      });
+      answer(
+        message.id,
+        GEMINI
+          ? {
+              protocolVersion: 1,
+              agentCapabilities: {
+                loadSession: true,
+                promptCapabilities: { image: true, audio: false, embeddedContext: true },
+                sessionCapabilities: { resume: {}, close: {}, load: {} },
+                _meta: { antigravity: { tier: true, systemPrompt: { append: true } } },
+              },
+              agentInfo: { name: "Antigravity ACP Server", version: process.env.MOCK_AGY_VERSION || "1.5.21" },
+            }
+          : {
+              protocolVersion: 1,
+              agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, fork: {}, ...(NO_CLOSE ? {} : { close: {} }) } },
+              agentInfo: { name: "mock-acp", version: "1" },
+            }
+      );
       break;
     }
     case "session/new":
-    case "session/fork":
-      answer(message.id, { sessionId: `mock-${nextSession++}` });
+    case "session/fork": {
+      const sessionId = `mock-${nextSession++}`;
+      folders.set(sessionId, message.params.cwd);
+      answer(message.id, GEMINI ? geminiSession(sessionId) : { sessionId });
       break;
+    }
     case "session/resume":
     case "session/load":
-      answer(message.id, {});
+      folders.set(message.params.sessionId, message.params.cwd);
+      answer(message.id, GEMINI ? geminiSession(message.params.sessionId) : {});
+      break;
+    case "session/set_config_option":
+      if (!GEMINI) {
+        send({ id: message.id, error: { code: -32601, message: `${message.method} isn't mocked` } });
+      } else {
+        if (message.params.configId === "mode") {
+          modes.set(message.params.sessionId, message.params.value);
+        } else {
+          picked.set(`${message.params.sessionId} ${message.params.configId}`, message.params.value);
+        }
+        answer(message.id, { configOptions: geminiOptions(message.params.sessionId) });
+      }
       break;
     case "session/prompt":
       prompt(message.id, message.params);

@@ -482,7 +482,9 @@ type SidebarBuiltin = {
   error?: unknown;
 };
 
-const BUILTIN_AGENTS = { claude: "Claude Code", codex: "Codex" } as const;
+const BUILTIN_AGENTS = { claude: "Claude Code", codex: "Codex", gemini: "Gemini" } as const;
+/** Those that run through zenius's adapters. Gemini runs the user's own agy, offered only where it's installed. */
+const ADAPTER_AGENTS: (keyof typeof BUILTIN_AGENTS)[] = ["claude", "codex"];
 
 /** The built-in agents the sidebar can run, by their ids, in BUILTIN_AGENTS' order. */
 function builtinAgents(builtin: SidebarBuiltin | undefined): (keyof typeof BUILTIN_AGENTS)[] {
@@ -495,11 +497,11 @@ function builtinLines(builtin: SidebarBuiltin, configPath: string | undefined): 
   const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
   const folder = text(builtin.folder) ?? "its adapters' folder";
   const runs = builtinAgents(builtin);
-  const named = runs.map((id) => `${BUILTIN_AGENTS[id]}${text(builtin.clis?.[id]) ? ` (${text(builtin.clis?.[id])})` : ""}`);
-  const lines = [
-    `With no config file${configPath ? ` at ${configPath}` : ""}, the sidebar runs ${named.join(" and ")}, through the adapters in ${folder}.`,
-  ];
-  for (const id of Object.keys(BUILTIN_AGENTS) as (keyof typeof BUILTIN_AGENTS)[]) {
+  const named = (id: keyof typeof BUILTIN_AGENTS) => `${BUILTIN_AGENTS[id]}${text(builtin.clis?.[id]) ? ` (${text(builtin.clis?.[id])})` : ""}`;
+  const adapters = runs.filter((id) => ADAPTER_AGENTS.includes(id)).map(named);
+  const parts = [...(adapters.length ? [`${adapters.join(" and ")}, through the adapters in ${folder}`] : []), ...runs.filter((id) => !ADAPTER_AGENTS.includes(id)).map(named)];
+  const lines = [`With no config file${configPath ? ` at ${configPath}` : ""}, the sidebar runs ${parts.join(", and ")}.`];
+  for (const id of ADAPTER_AGENTS) {
     if (runs.includes(id)) continue;
     const cli = text(builtin.clis?.[id]);
     if (!cli) lines.push(`It doesn't offer ${BUILTIN_AGENTS[id]}, which isn't installed (no ${id} command found).`);

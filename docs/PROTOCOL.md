@@ -1183,7 +1183,8 @@ runs, for the SDK's doctor:
   built-in agents. `agents` lists those that can run. `folder` is the adapters'
   folder (`~/.zenius/agents`), and `node` its link to Node, or null when
   that's missing or broken. `clis` gives each agent's CLI path (or null),
-  and `adapters` whether each adapter is installed. `missing` is the one
+  and `adapters` whether each adapter is installed, for the agents that run
+  through one (Claude Code and Codex; not Gemini). `missing` is the one
   line the sidebar shows when none can run, else null. If finding them
   failed: `{agents: [], error}`.
 

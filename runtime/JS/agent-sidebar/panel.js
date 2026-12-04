@@ -1128,8 +1128,26 @@ function renderMessage(message, index) {
       break;
     }
     default:
-      el.textContent = message.text;
+      fillNote(el, message);
   }
+}
+
+/**
+ * A note's text, with the page it cites (`link`, as pdfTextNote's issue) as
+ * a link where the text names it. Only an https page: a saved chat's file
+ * could hold any URL.
+ */
+function fillNote(el, message) {
+  const link = message.link;
+  const at = link?.text && /^https:\/\//.test(link.url ?? "") ? message.text.indexOf(link.text) : -1;
+  if (at < 0) {
+    el.textContent = message.text;
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = link.url;
+  a.textContent = link.text;
+  el.replaceChildren(message.text.slice(0, at), a, message.text.slice(at + link.text.length));
 }
 
 function nearBottom() {

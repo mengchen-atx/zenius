@@ -135,13 +135,19 @@ async function builtinStatus() {
   try {
     const { builtinAgents } = ChromeUtils.importESModule("chrome://userscripts/content/agent-sidebar/builtin.sys.mjs");
     const found = await builtinAgents();
-    const each = pick => Object.fromEntries(Object.entries(found.found).map(([id, f]) => [id, pick(f)]));
+    const each = (pick, which = () => true) =>
+      Object.fromEntries(
+        Object.entries(found.found)
+          .filter(([, f]) => which(f))
+          .map(([id, f]) => [id, pick(f)])
+      );
     return {
       agents: Object.keys(found.config?.agents ?? {}),
       folder: found.folder,
       node: found.node,
       clis: each(f => f.cli),
-      adapters: each(f => !!f.adapter),
+      // Only the agents that run through an adapter of zenius's: not Gemini.
+      adapters: each(f => !!f.adapter, f => "adapter" in f),
       missing: found.missing,
     };
   } catch (e) {

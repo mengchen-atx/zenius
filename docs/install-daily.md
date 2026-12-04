@@ -1317,7 +1317,9 @@ listed.
    profile's own agent-sidebar from <that backup>` and `  removed
    agent-urlbar (the profile had none before zenius)`. If the sidebar made
    its workspace, it adds `  removed the sidebar's agent workspace,
-   <profile>/agent-sidebar-workspace (kept in <backup>)`. A sidebar the
+   <profile>/agent-sidebar-workspace (kept in <backup>)`, and for Gemini's
+   home `  removed the sidebar's Gemini home,
+   <profile>/agent-sidebar-gemini (kept in <backup>)`. A sidebar the
    profile had comes back exactly as it was before zenius's replaced it: from
    the backup made by the first update that brought the sidebar or, after a
    reinstall over a copy another installer put back, from that reinstall's

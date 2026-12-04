@@ -133,15 +133,20 @@ const PAGES = {
 };
 
 /** A one-page PDF with `line` on it. */
-function onePagePdf(line) {
-  const stream = `BT /F1 18 Tf 72 720 Td (${line}) Tj ET`;
-  const objects = [
-    "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
-    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-  ];
+const onePagePdf = line => pdfOf([line]);
+
+/** A PDF with a page for each of `pages`: its line of text, or for null a
+ * grey box and no text, as a scanned page has. */
+function pdfOf(pages) {
+  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", null, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+  const kids = [];
+  for (const line of pages) {
+    const stream = line === null ? "0.6 g 72 400 468 300 re f" : `BT /F1 18 Tf 72 720 Td (${line}) Tj ET`;
+    objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${objects.length} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`);
+    kids.push(`${objects.length} 0 R`);
+  }
+  objects[1] = `<< /Type /Pages /Kids [${kids.join(" ")}] /Count ${pages.length} >>`;
   let out = "%PDF-1.4\n";
   const offsets = objects.map((object, i) => {
     const at = out.length;
@@ -153,6 +158,15 @@ function onePagePdf(line) {
   out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return Buffer.from(out, "latin1");
 }
+
+// The test server's PDFs: one with a figure the text leaves out, a scan, and
+// one past the pages Claude Code gets whole (the sidebar's PDF_FILE).
+const PDFS = {
+  "/zen-ux/real.pdf": onePagePdf("REAL_PDF_LINE from the UI"),
+  "/zen-ux/figure.pdf": pdfOf(["FIGURE_PDF_LINE, data at https://figure.example/data", null]),
+  "/zen-ux/scan.pdf": pdfOf([null]),
+  "/zen-ux/long.pdf": pdfOf(Array.from({ length: 31 }, (_, i) => `LONG_PDF_LINE on page ${i + 1}`)),
+};
 
 before(async () => {
   h = await setup();
@@ -169,8 +183,8 @@ before(async () => {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(PAGES[path]);
       return;
     }
-    if (path === "/zen-ux/real.pdf") {
-      const pdf = onePagePdf("REAL_PDF_LINE from the UI");
+    if (PDFS[path]) {
+      const pdf = PDFS[path];
       res.writeHead(200, { "content-type": "application/pdf", "content-length": pdf.length }).end(pdf);
       return;
     }
@@ -245,10 +259,11 @@ const chrome = (code, arg) => h.call("dev.evalChrome", { code: `${SCENE}\n${VIEW
 let zenHome = null;
 /** A path as the sidebar's messages write it: in Zen's home folder, as `~/...`. A test's temporary folder can be there (TMPDIR). */
 const typed = path => (zenHome && (path === zenHome || path.startsWith(zenHome + "/")) ? "~" + path.slice(zenHome.length) : path);
-/** The prompt the mock agents got with `question` in it: its text, and the
- * text of each resource (the page) that came with it. */
-function promptWith(question) {
-  for (const name of ["mock.log", "mock-claude.log"]) {
+/** The prompt the mock agents got with `question` in it: its text, the text
+ * of each resource (the page) that came with it, and its files (`blobs`).
+ * `logs`: the mocks' logs to look in. */
+function promptWith(question, logs = ["mock.log", "mock-claude.log"]) {
+  for (const name of logs) {
     let lines = [];
     try {
       lines = readFileSync(join(dir, "logs", name), "utf8").split("\n").filter(Boolean);
@@ -258,7 +273,12 @@ function promptWith(question) {
       const blocks = message.method === "session/prompt" ? message.params.prompt : [];
       const text = blocks.filter(b => b.type === "text").map(b => b.text).join("\n");
       if (text.includes(question)) {
-        return { text, resources: blocks.filter(b => b.type === "resource").map(b => b.resource.text) };
+        const resources = blocks.filter(b => b.type === "resource");
+        return {
+          text,
+          resources: resources.filter(b => b.resource.blob === undefined).map(b => b.resource.text),
+          blobs: resources.filter(b => b.resource.blob !== undefined).map(b => ({ uri: b.resource.uri, mimeType: b.resource.mimeType, blob: b.resource.blob })),
+        };
       }
     }
   }
@@ -337,7 +357,7 @@ test("ui.sidebarStatus names the config it reads, and says when it's missing; wh
         agents: [],
         folder: empty.root,
         node: null,
-        clis: { claude: null, codex: null },
+        clis: { claude: null, codex: null, gemini: null },
         adapters: { claude: false, codex: false },
         missing: `No agent found. Install Claude Code (curl -fsSL https://claude.ai/install.sh | bash) or Codex (curl -fsSL https://chatgpt.com/codex/install.sh | sh) in Terminal, then run claude or codex there to sign in; run zenius's installer again, for its agent adapters in ${typed(empty.root)}.`,
       },
@@ -447,7 +467,7 @@ test("without a config.json, the sidebar offers the user's Claude Code and Codex
       agents: ["claude", "codex"],
       folder: m.root,
       node: join(m.root, "node"),
-      clis: { claude: join(m.bin, "claude"), codex: join(m.bin, "codex") },
+      clis: { claude: join(m.bin, "claude"), codex: join(m.bin, "codex"), gemini: null },
       adapters: { claude: true, codex: true },
       missing: null,
     });
@@ -7731,6 +7751,111 @@ test("only Firefox's PDF viewer reads as a PDF: a page that defines PDFViewerApp
   const real = await ask("/zen-ux/real.pdf", `ECHO realpdf ${run}`);
   assert.match(real, /PDF text, pages 1-1 of 1/);
   assert.ok(real.includes("REAL_PDF_LINE from the UI"), real);
+});
+
+test("a PDF goes to Claude Code as the file itself when it has at most 30 pages and 16 MB, a scan too; a longer one goes as its text with a note on what it can't see; Codex gets the text with a note that links openai/codex#1797 and names the agents here that read PDF files, which the saved chat keeps; a scan says so to Codex; the URLs in a PDF's text join Chat's fetch list when the file goes", async () => {
+  // Mocks that look like the two adapters (adapterOf): Claude Code's with
+  // UUID session ids, which Chat's fetch lists go by, and Codex's with a
+  // home of its own, so no user's Codex config is read.
+  const pdfConfig = join(dir, "config-pdf.json");
+  const base = JSON.parse(readFileSync(config, "utf8")).agents.mockclaude;
+  const agent = (name, log, flags, env) => ({ ...base, name, args: [...base.args.slice(0, 2), join(dir, "logs", log), ...flags], env: { ...base.env, ...env } });
+  const agents = {
+    pdfclaude: agent("Mock Claude", "pdf-claude.log", ["--claude", "--uuid"], { CLAUDE_CODE_EXECUTABLE: "claude" }),
+    pdfcodex: agent("Mock Codex", "pdf-codex.log", [], { CODEX_PATH: "codex", CODEX_HOME: join(dir, "codex-home") }),
+  };
+  writeFileSync(pdfConfig, JSON.stringify({ default: "pdfclaude", agents }, null, 2));
+  const logs = ["pdf-claude.log", "pdf-codex.log"];
+  const ask = (harness, path) =>
+    chrome(
+      `
+      Services.prefs.setStringPref(${JSON.stringify(PREF)}, arg.config);
+      const g = win.ucAgentSidebar;
+      const A = g.AgentService;
+      await A.loadConfig();
+      await S.openPanel();
+      const doc = S.panelDoc();
+      const tab = win.gBrowser.addTab(arg.url, { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });
+      win.gBrowser.selectedTab = tab;
+      try {
+        await S.until(() => tab.linkedBrowser.documentContentType === "application/pdf", 10000);
+        await S.sleep(500);
+        const conv = g.conversationFor(tab);
+        A.setHarness(conv, arg.harness, { pick: false });
+        const sent = g.submit(conv, { question: arg.question, selection: "", attachments: [] });
+        sent.catch(() => {});
+        await S.until(() => !conv.busy, 30000);
+        const notes = conv.messages.filter(m => m.role === "note").map(m => ({ text: m.text, link: m.link ?? null }));
+        await S.until(() => doc.querySelectorAll("#messages .msg.note").length === notes.length, 5000);
+        const shown = [...doc.querySelectorAll("#messages .msg.note")].map(n => ({ text: n.textContent, links: [...n.querySelectorAll("a[href]")].map(a => [a.textContent, a.getAttribute("href")]) }));
+        const user = conv.messages.find(m => m.role === "user");
+        let list = null;
+        try {
+          list = (await IOUtils.readUTF8(PathUtils.join(PathUtils.profileDir, "agent-sidebar-allow", conv.sessionId + ".txt"))).split("\\n").filter(Boolean);
+        } catch {}
+        await A.saveChats();
+        await A.chatsWrite;
+        const file = await IOUtils.readJSON(A.chatsPath());
+        const saved = file.chats.find(c => c.uid === conv.uid)?.messages.filter(m => m.role === "note") ?? null;
+        // A PDF's bytes, as they are or in base64 ("%PDF-" is "JVBERi0").
+        const raw = await IOUtils.readUTF8(A.chatsPath());
+        const pdfBytes = raw.includes("%PDF-") || raw.includes("JVBERi0");
+        A.clearChat(conv);
+        return { notes, shown, attached: user?.attached ?? null, list, saved, pdfBytes };
+      } finally {
+        win.gBrowser.removeTab(tab, { animate: false });
+      }
+    `,
+      { config: pdfConfig, harness, url: `${www()}${path}`, question: `ECHO ${harness} ${path} ${run}` }
+    );
+  const sentWith = (harness, path) => promptWith(`ECHO ${harness} ${path} ${run}`, logs);
+  const bytes = path => PDFS[path].toString("base64");
+  try {
+    // Claude Code: the file itself, with its title and address, and no note.
+    const figure = await ask("pdfclaude", "/zen-ux/figure.pdf");
+    let sent = sentWith("pdfclaude", "/zen-ux/figure.pdf");
+    const url = `${www()}/zen-ux/figure.pdf`;
+    assert.deepEqual(sent.blobs, [{ uri: url, mimeType: "application/pdf", blob: bytes("/zen-ux/figure.pdf") }], "the PDF's own bytes");
+    assert.equal(sent.resources.length, 1, "and one text resource");
+    assert.match(sent.resources[0], /^Title: .*\nURL: http:\/\/127\.0\.0\.1:\d+\/zen-ux\/figure\.pdf\nThe PDF itself is attached, as the user sees it: 2 pages\.$/);
+    assert.ok(!sent.resources[0].includes("FIGURE_PDF_LINE"), "not its text");
+    assert.deepEqual(figure.notes, []);
+    assert.deepEqual(figure.attached, { kind: "pdf", truncated: false, update: false });
+    assert.ok(figure.list?.includes("https://figure.example/data"), `a URL in the PDF's text joins the fetch list: ${JSON.stringify(figure.list)}`);
+    assert.equal(figure.pdfBytes, false, "the saved chats file holds none of the PDF's bytes");
+    // A scan goes whole too: its pages are what Claude Code reads.
+    const scan = await ask("pdfclaude", "/zen-ux/scan.pdf");
+    sent = sentWith("pdfclaude", "/zen-ux/scan.pdf");
+    assert.deepEqual(sent.blobs.map(b => b.blob), [bytes("/zen-ux/scan.pdf")]);
+    assert.deepEqual(scan.notes, []);
+    // Past 30 pages: the text, and a note.
+    const long = await ask("pdfclaude", "/zen-ux/long.pdf");
+    sent = sentWith("pdfclaude", "/zen-ux/long.pdf");
+    assert.deepEqual(sent.blobs, []);
+    assert.match(sent.resources[0], /PDF text, pages 1-31 of 31/);
+    assert.ok(sent.resources[0].includes("LONG_PDF_LINE on page 31"));
+    assert.deepEqual(long.notes, [{ text: "This PDF is too long to send whole (31 pages; up to 30), so Mock Claude sees its text only, not its figures or scanned pages.", link: null }]);
+    assert.deepEqual(long.shown, [{ text: long.notes[0].text, links: [] }]);
+    // Codex: the text, and a note with the issue as a link, which the saved chat keeps.
+    const issue = { url: "https://github.com/openai/codex/issues/1797", text: "openai/codex#1797" };
+    const codex = await ask("pdfcodex", "/zen-ux/figure.pdf");
+    sent = sentWith("pdfcodex", "/zen-ux/figure.pdf");
+    assert.deepEqual(sent.blobs, [], "never the file");
+    assert.match(sent.resources[0], /PDF text, pages 1-2 of 2/);
+    assert.ok(sent.resources[0].includes("FIGURE_PDF_LINE"));
+    // It names the agents here that read PDF files, as the picker does.
+    const text = "Mock Codex sees only this PDF's text, not its figures or scanned pages: it can't open PDF files yet (openai/codex#1797). Switch to Mock Claude to ask about those.";
+    assert.deepEqual(codex.notes, [{ text, link: issue }]);
+    assert.deepEqual(codex.shown, [{ text, links: [[issue.text, issue.url]] }], "the issue is a link");
+    assert.deepEqual(codex.saved, [{ role: "note", text, link: issue }], "the saved chat keeps the link");
+    // A scan to Codex: the agent and the user hear there's no text.
+    const codexScan = await ask("pdfcodex", "/zen-ux/scan.pdf");
+    sent = sentWith("pdfcodex", "/zen-ux/scan.pdf");
+    assert.match(sent.resources[0], /\nA PDF of 1 page with no text: its pages are images \(a scan\?\), which you can't see\.$/);
+    assert.deepEqual(codexScan.notes, [{ text: "This PDF has no text, only page images (a scan?), and Mock Codex can't open PDF files yet (openai/codex#1797). Switch to Mock Claude to ask about it.", link: issue }]);
+  } finally {
+    await useMock();
+  }
 });
 
 test("a page that never finishes reading can't hold a question up: it goes without the page after the read's bound, with a note, and Stop ends it before that", async () => {

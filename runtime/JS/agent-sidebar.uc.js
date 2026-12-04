@@ -797,13 +797,15 @@
         title: tab.label,
         kind,
         // The child takes the PDF viewer's path only for the kind seen here.
-        // {timedOut: true} when the page took too long.
-        getText: () => {
+        // {timedOut: true} when the page took too long. `file`: a PDF within
+        // these bounds comes with its file too (AgentService.readPage).
+        getText: ({ file = null } = {}) => {
           const ms = Services.prefs.getIntPref(PREF_READ_TIMEOUT, 0) || READ_TIMEOUT_MS[kind];
           return Promise.race([
             actor(browser.browsingContext).sendQuery("GetPageText", {
               maxChars: Services.prefs.getIntPref(PREF_MAX_CHARS, 120000),
               kind,
+              file,
             }),
             new Promise(resolve => setTimeout(() => resolve({ timedOut: true }), ms)),
           ]);

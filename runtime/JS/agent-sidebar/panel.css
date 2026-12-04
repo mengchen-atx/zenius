@@ -711,6 +711,11 @@ body.busy .msg.user > .actions {
   font-size: 12px;
 }
 
+/* The page a note cites (fillNote). */
+.msg.note a {
+  color: inherit;
+}
+
 /* --- Steps: the agent's tool calls, each as a line the user can read, in one
  * box for each run of them. ✓ done, a turning ring while it runs, ✕ failed,
  * an orange dot while it waits for the user. */

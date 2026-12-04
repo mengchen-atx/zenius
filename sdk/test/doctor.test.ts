@@ -1212,6 +1212,25 @@ describe("zenius doctor's sidebar check", () => {
     assert.deepEqual(sidebar.details.slice(1), [
       `It doesn't offer Codex (/home/u/.local/bin/codex): its adapter isn't in ${folder}. Running zenius's installer again puts it there.`,
     ]);
+
+    // Gemini, where agy is installed: its own CLI, with no adapter. Where it isn't, no line asks for it.
+    const agy = "/home/u/.local/bin/agy";
+    await run(fixture, { sidebar: status({ agents: ["claude", "codex", "gemini"], clis: { ...builtin.clis, gemini: agy }, adapters: builtin.adapters }) });
+    sidebar = byId(await doctor(fixture.options())).sidebar;
+    assert.equal(sidebar.status, "ok", sidebar.details.join("\n"));
+    assert.equal(sidebar.summary, `zenius's on disk; loaded in 1 window, built-in agents (Claude Code, Codex, Gemini)${CODEX_ON}`);
+    assert.equal(
+      sidebar.details[0],
+      `With no config file at /home/u/cfg.json, the sidebar runs Claude Code (/opt/homebrew/bin/claude) and Codex (/home/u/.local/bin/codex), through the adapters in ${folder}, and Gemini (${agy}).`
+    );
+    await run(fixture, { sidebar: status({ agents: ["gemini"], clis: { claude: null, codex: null, gemini: agy }, adapters: { claude: false, codex: false } }) });
+    sidebar = byId(await doctor(fixture.options())).sidebar;
+    assert.equal(sidebar.summary, "zenius's on disk; loaded in 1 window, built-in agents (Gemini)");
+    assert.deepEqual(sidebar.details, [
+      `With no config file at /home/u/cfg.json, the sidebar runs Gemini (${agy}).`,
+      "It doesn't offer Claude Code, which isn't installed (no claude command found).",
+      "It doesn't offer Codex, which isn't installed (no codex command found).",
+    ]);
   });
 
   it("warns with the sidebar's own line when it has no agent to offer, and when it couldn't look for one", async () => {

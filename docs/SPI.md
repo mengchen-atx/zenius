@@ -5195,7 +5195,9 @@ sessions' working folders and limit files there, and rewrites the limits
 before each session (the UI's).
 `--uninstall` backs it up, with whatever the agents left in it, then
 removes it. That includes a workspace an older version's uninstall left
-behind. The sidebar's chats, `<profile>/agent-sidebar-tasks.json`, are the
+behind. So does `<profile>/agent-sidebar-gemini/`, zenius's Gemini home
+(agy's `--gemini-dir`), with its copy of the user's Gemini sign-in and
+agy's own files. The sidebar's chats, `<profile>/agent-sidebar-tasks.json`, are the
 user's: `--uninstall` leaves them, without a copy, and its "left in place"
 line names them when they're there.
 

@@ -809,7 +809,7 @@ test("it refuses a profile without fx-autoconfig, and a second profile", () => {
   assert.equal(readJSON(s.record).profile, p2);
 });
 
-test("Undo takes out the sidebar's agent workspace after a backup, and install never touches it", () => {
+test("Undo takes out the sidebar's agent workspace and its Gemini home after a backup, and install never touches them", () => {
   const s = sandbox("workspace");
   const p = s.profile();
   s.install(p);
@@ -817,6 +817,10 @@ test("Undo takes out the sidebar's agent workspace after a backup, and install n
   const ws = path.join(p, "agent-sidebar-workspace");
   writeTree(ws, { claude: { ".claude": { "settings.json": "{}\n" } }, codex: { "notes.txt": "left by Codex\n" } });
   const written = snap(ws);
+  // zenius's Gemini home (agy's --gemini-dir): the sign-in's copy and agy's own files.
+  const gh = path.join(p, "agent-sidebar-gemini");
+  writeTree(gh, { "oauth_creds.json": "{}\n", chat: { c1: { "paper.pdf": "%PDF-1.4\n" } } });
+  const ghWritten = snap(gh);
   // And the user's chats with it, which stay theirs: its Work tasks, and
   // each tab's Chat (the sidebar's chat persistence).
   const chats = path.join(p, "agent-sidebar-tasks.json");
@@ -825,14 +829,18 @@ test("Undo takes out the sidebar's agent workspace after a backup, and install n
   fs.writeFileSync(tabChats, '{"chats":[{"title":"a tab\'s chat"}]}\n');
   s.install(p);
   assert.deepEqual(snap(ws), written);
+  assert.deepEqual(snap(gh), ghWritten);
   const dry = s.run(["--uninstall", "--profile", p, "--dry-run"]);
   assert.equal(dry.status, 0, dry.err);
   assert.ok(dry.out.includes(`would remove the sidebar's agent workspace, ${ws}, keeping it in the backup`), dry.out);
+  assert.ok(dry.out.includes(`would remove the sidebar's Gemini home, ${gh}, keeping it in the backup`), dry.out);
+  assert.deepEqual(snap(gh), ghWritten);
   assert.ok(dry.out.includes(`the sidebar's chats (${chats}, ${tabChats})`), dry.out);
   assert.deepEqual(snap(ws), written);
   const un = s.run(["--uninstall", "--profile", p]);
   assert.equal(un.status, 0, un.err);
   assert.ok(!fs.existsSync(ws));
+  assert.ok(!fs.existsSync(gh));
   const left = un.out.split("\n").find(line => line.includes("left in place: "));
   assert.ok(left?.includes(`, the sidebar's chats (${chats}, ${tabChats}), and the Agents Space`), un.out);
   assert.equal(fs.readFileSync(chats, "utf8"), '{"tasks":[{"title":"a chat"}]}\n');
@@ -840,12 +848,20 @@ test("Undo takes out the sidebar's agent workspace after a backup, and install n
   const kept = un.out.match(/removed the sidebar's agent workspace, .* \(kept in (\S+)\)$/m)?.[1];
   assert.ok(kept, un.out);
   assert.deepEqual(snap(path.join(kept, "agent-sidebar-workspace")), written);
+  assert.ok(un.out.includes(`removed the sidebar's Gemini home, ${gh} (kept in ${kept})`), un.out);
+  assert.deepEqual(snap(path.join(kept, "agent-sidebar-gemini")), ghWritten);
   // One that an uninstall which didn't know it left behind goes too.
   writeTree(ws, { codex: { "notes.txt": "left by Codex\n" } });
   const again = s.run(["--uninstall", "--profile", p]);
   assert.equal(again.status, 0, again.err);
   assert.match(again.out, /zenius isn't in .* any more; removing the sidebar's agent workspace it left/);
   assert.ok(!fs.existsSync(ws));
+  // And a Gemini home on its own, as an older release's Undo leaves it.
+  writeTree(gh, { "oauth_creds.json": "{}\n" });
+  const gemini = s.run(["--uninstall", "--profile", p]);
+  assert.equal(gemini.status, 0, gemini.err);
+  assert.match(gemini.out, /zenius isn't in .* any more; removing the sidebar's Gemini home it left/);
+  assert.ok(!fs.existsSync(gh));
   assert.equal(s.run(["--uninstall", "--profile", p]).status, 1);
   // With only the tabs' chats, the line names that file alone.
   fs.rmSync(chats);

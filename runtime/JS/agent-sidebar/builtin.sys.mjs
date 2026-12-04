@@ -10,6 +10,10 @@
  * bundled CLIs are optional packages the installer leaves out, so an agent
  * whose CLI isn't found isn't offered.
  *
+ * Gemini is the user's own Antigravity CLI, agy, which is its own ACP server:
+ * offered wherever agy is found, with no adapter of zenius's, and never
+ * among the agents the no-agent line asks the user to install.
+ *
  * AgentService.loadConfig uses these only when the user's own config.json
  * doesn't exist and uc.agent-sidebar.config is unset ("builtin" asks for
  * them in tests): a config of the user's own always wins, one that can't be
@@ -42,6 +46,10 @@ const AGENTS = [
   },
 ];
 
+/** Gemini: agy's ACP server, with the arguments zenius gives it at each
+ * start (workspace.sys.mjs, geminiArguments). */
+const GEMINI = { id: "gemini", name: "Gemini", cli: "agy" };
+
 /**
  * Each vendor's install command, the first its own docs give, for the line
  * that says no agent can run. Both installers put the CLI in ~/.local/bin,
@@ -60,8 +68,8 @@ export const INSTALL_COMMANDS = {
  */
 export const CLI_NAMES = AGENTS.map(spec => spec.cli);
 
-/** Each built-in agent's name by its id: "Claude Code", "Codex". */
-export const AGENT_NAMES = Object.fromEntries(AGENTS.map(spec => [spec.id, spec.name]));
+/** Each built-in agent's name by its id: "Claude Code", "Codex", "Gemini". */
+export const AGENT_NAMES = Object.fromEntries([...AGENTS, GEMINI].map(spec => [spec.id, spec.name]));
 
 /** Where the system's own commands are, after the agent's folders. */
 const SYSTEM_PATH = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"];
@@ -91,7 +99,7 @@ async function runnable(path) {
   }
 }
 
-/** The folders where Claude Code's and Codex's installers put their command, in order. */
+/** The folders where the agents' installers put their command, in order. */
 async function searchFolders() {
   const set = Services.prefs.getStringPref(PREF_SEARCH, "");
   if (set) {
@@ -152,7 +160,8 @@ function realFolder(path) {
  *
  * - config: `{default, agents}` (the shape AgentService reads), or null when
  *   none can run;
- * - found: per agent, its CLI and adapter (null where missing);
+ * - found: per agent, its CLI and adapter (null where missing; Gemini has
+ *   none);
  * - missing: one line saying what's missing when none can run, else null,
  *   for doctor and errors;
  * - lines: the same as the panel lays it out (panel.js, fillNoAgent), each
@@ -183,6 +192,13 @@ export async function builtinAgents() {
       };
     }
   }
+  // agy is its own ACP server: no adapter of zenius's (sidebarstatus reports none).
+  const gemini = await findCommand(GEMINI.cli, folders);
+  found[GEMINI.id] = { cli: gemini };
+  if (gemini) {
+    const path = [PathUtils.parent(gemini), ...SYSTEM_PATH];
+    agents[GEMINI.id] = { name: GEMINI.name, command: gemini, args: ["acp"], env: { PATH: [...new Set(path)].join(":") } };
+  }
   const ids = Object.keys(agents);
   if (ids.length) {
     return { config: { default: ids[0], agents }, found, node: hasNode ? node : null, missing: null, lines: null, folder };
@@ -191,7 +207,7 @@ export async function builtinAgents() {
   // own install.
   const withCli = AGENTS.filter(spec => found[spec.id].cli);
   let installer = null;
-  if (!Object.values(found).some(f => f.adapter)) {
+  if (!AGENTS.some(spec => found[spec.id].adapter)) {
     installer = `run zenius's installer again, for its agent adapters in ${tilde(folder)}`;
   } else if (!hasNode) {
     installer = `run zenius's installer again, since its link to Node (${tilde(node)}) is missing or broken`;

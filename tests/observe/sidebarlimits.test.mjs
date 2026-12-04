@@ -765,6 +765,362 @@ test("Codex is on by default, its limits merged in memory with zenius's server i
   assert.deepEqual(requests(join(dir, "codex.log"), "session/prompt"), [], "a question reached Codex while the user had it off");
 });
 
+/**
+ * A config.json whose one agent is Gemini: a command named agy, which runs
+ * the mock as agy 1.5 (--gemini) with `env` set, and arguments a user might
+ * write, which zenius replaces. Its log is `name`.log in the test's folder.
+ */
+function geminiAgent(name, env = {}) {
+  const bin = join(dir, name);
+  mkdirSync(bin, { recursive: true });
+  const word = text => `'${String(text).replace(/'/g, "'\\''")}'`;
+  const set = Object.entries(env).map(([k, v]) => `${k}=${word(v)} `).join("");
+  writeFileSync(join(bin, "agy"), `#!/bin/sh\n${set}exec ${word(process.execPath)} ${word(MOCK)} ${word(join(dir, `${name}.log`))} --gemini "$@"\n`, { mode: 0o755 });
+  const file = join(dir, `config-${name}.json`);
+  const agent = { name: "Gemini", command: join(bin, "agy"), args: ["acp", "--dangerously-skip-permissions", "--gemini-dir=/"], env: { PATH: process.env.PATH } };
+  writeFileSync(file, JSON.stringify({ default: "gemini", agents: { gemini: agent } }, null, 2));
+  return { log: join(dir, `${name}.log`), config: file };
+}
+
+/** Run `code` in the parent with Gemini's config.json and a sign-in of the test's own, then put back the shared config. */
+function withGemini(gemini, code, arg = {}) {
+  const token = join(dir, "gemini-sign-in");
+  writeFileSync(token, "zenius-test-sign-in\n");
+  return chrome(
+    `Services.prefs.setStringPref("uc.agent-sidebar.config", arg.config);
+     Services.prefs.setStringPref("uc.agent-sidebar.gemini-sign-in", arg.token);
+     await A.loadConfig();
+     try {
+       ${code}
+     } finally {
+       for (const conv of [...A.conversations.values()]) {
+         if (conv.harness === "gemini") {
+           if (conv.kind === "work") A.removeTask(conv);
+           A.forget(conv);
+         }
+       }
+       for (const conn of [...A.conns.values()]) A.stop(conn);
+       Services.prefs.clearUserPref("uc.agent-sidebar.gemini-sign-in");
+       Services.prefs.clearUserPref("uc.agent-sidebar.harness");
+       Services.prefs.setStringPref("uc.agent-sidebar.config", arg.shared);
+       await A.loadConfig();
+       await IOUtils.remove(PathUtils.join(PathUtils.profileDir, "agent-sidebar-gemini"), { recursive: true, ignoreAbsent: true });
+     }`,
+    { ...arg, config: gemini.config, token, shared: join(dir, "config.json") }
+  );
+}
+
+test("Gemini (agy acp, known by its name) runs on zenius's arguments and a Gemini home of zenius's, whatever config.json says: the user's sign-in copied in, 0600, and a hooks.json that runs web search, its plan, its questions, zenius's docs and a read in the session's folder, asks the sidebar about zenius's tools and refuses every other tool; its instructions come in agy's _meta, with web search and no fetch; the sidebar allows zenius's calls (its docs alone in Chat) and refuses the rest; a slash command reaches it as words", async () => {
+  const gemini = geminiAgent("gemini");
+  const result = await withGemini(
+    gemini,
+    `const chat = A.createConversation("chat");
+     chat.harness = "gemini";
+     await A.send(chat, { question: "PERMISSION:mcp_zenius_docs" });
+     await A.send(chat, { question: "PERMISSION:mcp_zenius_open" });
+     await A.send(chat, { question: "PERMISSION:run_command" });
+     await A.send(chat, { question: "/browser open example.com" });
+     const work = A.createTask({ harness: "gemini" });
+     await A.send(work, { question: "PERMISSION:mcp_zenius_open" });
+     await A.send(work, { question: "PERMISSION:mcp_other_open" });
+     const { newestModels } = ChromeUtils.importESModule("chrome://userscripts/content/agent-sidebar/AgentService.sys.mjs");
+     const model = chat.configOptions.find(o => o.id === "model");
+     const home = PathUtils.join(PathUtils.profileDir, "agent-sidebar-gemini");
+     const stat = async path => (await IOUtils.stat(path)).permissions;
+     // The chat's own folder goes with the chat (withGemini's forget): its files now.
+     const own = PathUtils.join(PathUtils.profileDir, "agent-sidebar-workspace", "gemini", "chat", "chat-" + chat.id);
+     const read = name => IOUtils.readUTF8(PathUtils.join(own, name));
+     return {
+       profile: PathUtils.profileDir,
+       chat: { folder: own, files: (await IOUtils.getChildren(own)).map(path => PathUtils.filename(path)).sort(), text: await read("GEMINI.md"), same: (await read("GEMINI.md")) === (await read("AGENTS.md")) },
+       asked: [chat, work].map(c => c.messages.filter(m => m.role === "permission").length),
+       errors: [chat, work].flatMap(c => c.messages.filter(m => m.role === "error").map(m => m.text)),
+       question: chat.messages.filter(m => m.role === "user").at(-1)?.text,
+       models: newestModels(model.options.map(o => ({ value: o.value, name: o.name }))).map(c => c.value),
+       effort: chat.configOptions.find(o => o.id === "thought_level")?.currentValue,
+       modes: { home: await stat(home), folder: await stat(PathUtils.join(home, "antigravity-cli")), config: await stat(PathUtils.join(home, "config")), sign: await stat(PathUtils.join(home, "antigravity-cli", "antigravity-oauth-token")) },
+       sign: await IOUtils.readUTF8(PathUtils.join(home, "antigravity-cli", "antigravity-oauth-token")),
+       hooks: await IOUtils.readJSON(PathUtils.join(home, "config", "hooks.json")),
+     };`
+  );
+  const home = join(result.profile, "agent-sidebar-gemini");
+  const ws = join(result.profile, "agent-sidebar-workspace", "gemini");
+
+  // One process for Chat and Work, on zenius's arguments alone.
+  const starts = lines(gemini.log).filter(e => e.event === "start");
+  assert.equal(starts.length, 1, "Chat and Work share agy's process");
+  assert.deepEqual(starts[0].argv, [gemini.log, "--gemini", "acp", "--sandbox", "--include-default-customizations=false", "--disable-telemetry", `--gemini-dir=${home}`]);
+  assert.equal(starts[0].env.ZENIUS_SIDEBAR_CANARY, undefined, "none of Zen's environment");
+
+  // zenius's Gemini home: the sign-in copied in, and folders only the user opens.
+  assert.equal(result.sign, "zenius-test-sign-in\n");
+  assert.deepEqual(result.modes, { home: 0o700, folder: 0o700, config: 0o700, sign: 0o600 });
+
+  // hooks.json: four groups, which take every name between them, one each.
+  const groups = result.hooks["zenius-limits"].PreToolUse;
+  const answers = groups.map(g => {
+    assert.equal(g.hooks.length, 1);
+    const run = spawnSync("/bin/sh", ["-c", g.hooks[0].command], { input: '{"toolCall":{"name":"x"}}', encoding: "utf8" });
+    assert.equal(run.status, 0, run.stderr);
+    return JSON.parse(run.stdout).decision;
+  });
+  assert.deepEqual(answers, ["allow", "deny_unless_prior_grant", "ask", "deny"]);
+  const decision = name => {
+    const hits = groups.filter(g => new RegExp(g.matcher).test(name));
+    assert.equal(hits.length, 1, `${JSON.stringify(name)} takes one group, not ${hits.length}`);
+    return answers[groups.indexOf(hits[0])];
+  };
+  for (const name of ["search_web", "update_steps", "ask_question", "list_resources", "read_resource"]) {
+    assert.equal(decision(name), "allow", name);
+  }
+  assert.equal(decision("read_file"), "deny_unless_prior_grant");
+  for (const name of ["mcp_zenius_docs", "mcp_zenius_open"]) {
+    assert.equal(decision(name), "ask", name);
+  }
+  // Every tool of agy 1.5's that reaches past the session, and names close to the ones it runs.
+  for (const name of ["run_command", "write_file", "edit_file", "schedule", "invoke_subagent", "define_subagent", "manage_subagents", "run_workflow", "swarm", "send_message", "manage_task", "generate_image", "browser_subagent", "read_url_content", "mcp_other_open", "mcp_zenius", "mcp__zenius__docs", "read_files", "read_fil", "Search_web", "search_web2", "read_file\n", "", "some_new_tool"]) {
+    assert.equal(decision(name), "deny", JSON.stringify(name));
+  }
+
+  // The instructions in agy's own _meta: web search, no fetch. No ACP systemPrompt.
+  const [chatParams, workParams] = requests(gemini.log, "session/new");
+  for (const [params, kind] of [[chatParams, "chat"], [workParams, "work"]]) {
+    assert.equal(params.systemPrompt, undefined);
+    const text = params._meta.antigravity.systemPrompt.append;
+    assert.match(text, /web search/);
+    assert.doesNotMatch(text, /fetch/i, `${kind}: no fetch`);
+  }
+  // Work's folder is the kind's; a chat's is its own, which went with it.
+  // Their text, as agy's instructions, says web search and no fetch, and in
+  // Chat the PDFs in the folder.
+  assert.equal(workParams.cwd, join(ws, "work"));
+  assert.deepEqual(readdirSync(join(ws, "work")).sort(), ["AGENTS.md", "GEMINI.md"]);
+  const workText = readFileSync(join(ws, "work", "GEMINI.md"), "utf8");
+  assert.equal(workText, readFileSync(join(ws, "work", "AGENTS.md"), "utf8"));
+  assert.match(workText, /you have web search, to look something up without a tab/);
+  assert.doesNotMatch(workText, /fetch/i);
+  assert.equal(chatParams.cwd, result.chat.folder);
+  assert.equal(dirname(chatParams.cwd), join(ws, "chat"));
+  assert.deepEqual(result.chat.files, ["AGENTS.md", "GEMINI.md"]);
+  assert.ok(result.chat.same, "GEMINI.md and AGENTS.md say the same");
+  assert.match(result.chat.text, /Your only tools here are web search, and read_file for the PDFs in this folder/);
+  assert.doesNotMatch(result.chat.text, /fetch/i);
+  assert.ok(!existsSync(result.chat.folder), "the chat's folder went with it");
+  // agy reads without asking in its process's folder too: an empty one,
+  // outside every session's.
+  assert.equal(starts[0].cwd, join(ws, "process"));
+  assert.deepEqual(readdirSync(join(ws, "process")), []);
+  assert.match(chatParams._meta.antigravity.systemPrompt.append, /^You are a reading assistant/);
+  assert.match(chatParams._meta.antigravity.systemPrompt.append, /A PDF's text may name the PDF itself, a file in your folder: read that file with read_file to see its figures and scanned pages\./);
+  assert.match(workParams._meta.antigravity.systemPrompt.append, /^You are the user's browser agent/);
+  assert.deepEqual(chatParams.mcpServers.map(s => [s.name, s.command, s.args]), [["zenius", CLI, ["mcp", "--docs-only"]]]);
+  assert.deepEqual(workParams.mcpServers.map(s => [s.name, s.command, s.args]), [["zenius", CLI, ["mcp", "--sidebar"]]]);
+
+  // The sidebar's answers: zenius's docs in Chat and its tools in Work, at
+  // once; anything else refused, all unseen.
+  assert.deepEqual(
+    lines(gemini.log).filter(e => e.event === "permission").map(a => [a.asked, a.outcome?.optionId]),
+    [
+      ["mcp_zenius_docs", "allow"],
+      ["mcp_zenius_open", "deny"],
+      ["run_command", "deny"],
+      ["mcp_zenius_open", "allow"],
+      ["mcp_other_open", "deny"],
+    ]
+  );
+  assert.deepEqual(result.asked, [0, 0]);
+  assert.deepEqual(result.errors, []);
+
+  // A slash command goes as words, the user's own still shown as they wrote them.
+  const sent = requests(gemini.log, "session/prompt").map(p => p.prompt.filter(b => b.type === "text").map(b => b.text).join("\n"));
+  const slash = sent.find(text => text.includes("browser open"));
+  assert.ok(slash.startsWith("\u200b/browser open example.com"), JSON.stringify(slash));
+  assert.equal(result.question, "/browser open example.com");
+
+  // Each maker's newest models: Gemini 4 beside Claude 5.5; thinking as the effort.
+  assert.deepEqual(result.models, ["gemini-4-neon", "gemini-4-carbon", "gemini-pro-orchestrator", "claude-opus-5-5"]);
+  assert.equal(result.effort, "high");
+});
+
+test("Gemini runs only in agy's Default mode and only as agy 1.5, the version zenius checked: a session that opens in another mode is set back, one that leaves it stops agy's process with every session in it, which resume at their next question; another version doesn't run; the user's false (zenius.agentSidebar.allowGemini) turns it off", async () => {
+  const auto = geminiAgent("gemini-auto", { MOCK_AGY_MODE: "auto" });
+  const moved = await withGemini(
+    auto,
+    `const chat = A.createConversation("chat");
+     chat.harness = "gemini";
+     const other = A.createConversation("chat");
+     other.harness = "gemini";
+     await A.send(chat, { question: "first" });
+     await A.send(other, { question: "beside it" });
+     const conn = chat.conn;
+     const before = { mode: chat.configOptions.find(o => o.id === "mode").currentValue, session: chat.sessionId };
+     await A.send(chat, { question: "MODE:auto then this" });
+     const stopped = {
+       exited: await until(() => conn.exited),
+       running: [...A.conns.keys()].filter(slot => slot.startsWith("gemini")),
+       chat: chat.sessionId,
+       parked: chat.parkedId,
+       other: other.sessionId,
+       otherParked: other.parkedId,
+       last: chat.messages.at(-1),
+     };
+     await A.send(chat, { question: "again" });
+     return {
+       before,
+       stopped: { ...stopped, last: { role: stopped.last.role, text: stopped.last.text } },
+       after: { session: chat.sessionId, mode: chat.configOptions.find(o => o.id === "mode").currentValue, last: chat.messages.at(-1).text },
+     };`
+  );
+  assert.equal(moved.before.mode, "default", "set back from auto at its start");
+  const sets = requests(auto.log, "session/set_config_option").filter(p => p.configId === "mode");
+  assert.deepEqual(sets.map(p => p.value), ["default", "default", "default"], "each session as it opened, and the chat's again as it resumed");
+  assert.equal(moved.stopped.exited, true, "agy's process stopped");
+  assert.deepEqual(moved.stopped.running, []);
+  assert.equal(moved.stopped.chat, null);
+  assert.equal(moved.stopped.parked, moved.before.session, "to resume at its next question");
+  assert.equal(moved.stopped.other, null, "the session beside it went with the process");
+  assert.ok(moved.stopped.otherParked);
+  assert.deepEqual(moved.stopped.last, { role: "error", text: "Gemini left Default mode, the only mode zenius runs it in, so zenius stopped it. Ask again to restart it." });
+  assert.equal(lines(auto.log).filter(e => e.event === "start").length, 2, "a new process for the next question");
+  assert.deepEqual(requests(auto.log, "session/resume").map(p => p.sessionId), [moved.before.session]);
+  assert.deepEqual(moved.after, { session: moved.before.session, mode: "default", last: "ok" });
+  assert.equal(requests(auto.log, "session/prompt").filter(p => JSON.stringify(p).includes("then this")).length, 1);
+
+  const newer = geminiAgent("gemini-newer", { MOCK_AGY_VERSION: "1.6.0" });
+  const refused = await withGemini(
+    newer,
+    `const chat = A.createConversation("chat");
+     chat.harness = "gemini";
+     await A.send(chat, { question: "hello" });
+     return { last: chat.messages.at(-1).text, running: [...A.conns.keys()].filter(slot => slot.startsWith("gemini")) };`
+  );
+  assert.equal(refused.last, "zenius runs Gemini only with agy 1.5, the version it has checked, and this is agy 1.6.0. Ask another agent until zenius checks it.");
+  assert.deepEqual(refused.running, []);
+  assert.deepEqual(requests(newer.log, "session/new"), [], "no session on a version zenius hasn't checked");
+  assert.deepEqual(requests(newer.log, "session/prompt"), []);
+
+  const off = await withGemini(
+    geminiAgent("gemini-off"),
+    `const name = "zenius.agentSidebar.allowGemini";
+     const listed = Services.prefs.getBoolPref(name);
+     const user = Services.prefs.prefHasUserValue(name);
+     Services.prefs.setBoolPref(name, false);
+     try {
+       return { listed, user, available: A.harnessAvailable("gemini") };
+     } finally {
+       Services.prefs.clearUserPref(name);
+     }`
+  );
+  assert.equal(off.listed, true, "about:config lists it, true, for the user to turn off");
+  assert.equal(off.user, false);
+  assert.deepEqual(off.available, { ok: false, reason: "turned off in about:config (zenius.agentSidebar.allowGemini = false)" });
+});
+
+test("Gemini reads the PDF the user asks about from the chat's own folder: zenius writes the file there (at most 30 pages and 16 MB), and the text names it for read_file, a scan's too, and the read shows by the file's name; another chat's folder doesn't have it, and two PDFs of one name keep apart; a longer PDF goes as its text, with a note; the folder goes when the chat starts over or closes", async () => {
+  const gemini = geminiAgent("gemini-pdf");
+  const result = await withGemini(
+    gemini,
+    `// A PDF tab's read as the child gives it (AgentSidebarChild's #pdfText):
+     // the file only when asked for, within the limits asked.
+     const pdf = (url, { pages = 2, text = true } = {}) => {
+       const bytes = new TextEncoder().encode("%PDF-1.4 " + url);
+       return {
+         url,
+         title: "Paper",
+         kind: "pdf",
+         getText: async ({ file } = {}) => ({
+           kind: "pdf",
+           text: "[page 1]\\n" + (text ? "TEXT OF " + url : ""),
+           pages,
+           pagesRead: pages,
+           truncated: false,
+           hasText: text,
+           links: [],
+           ...(file && pages <= file.pages ? { bytes: bytes.length, data: bytes.toBase64() } : {}),
+         }),
+       };
+     };
+     const folder = conv => PathUtils.join(PathUtils.profileDir, "agent-sidebar-workspace", "gemini", "chat", "chat-" + conv.id);
+     const list = async conv => (await IOUtils.getChildren(folder(conv))).map(path => PathUtils.filename(path)).sort();
+     const one = A.createConversation("chat");
+     const two = A.createConversation("chat");
+     one.harness = two.harness = "gemini";
+     await A.send(one, { question: "ONE figure", page: pdf("https://papers.example/a/figure.pdf") });
+     await A.send(one, { question: "ONE again", page: pdf("https://papers.example/a/figure.pdf") });
+     await A.send(one, { question: "ONE read READ:figure.pdf" });
+     await A.send(one, { question: "ONE other", page: pdf("https://other.example/figure.pdf") });
+     await A.send(one, { question: "ONE scan", page: pdf("https://papers.example/scan", { pages: 1, text: false }) });
+     await A.send(one, { question: "ONE long", page: pdf("https://papers.example/long.pdf", { pages: 31 }) });
+     await A.send(two, { question: "TWO", page: pdf("https://papers.example/two.pdf") });
+     const out = {
+       folders: [folder(one), folder(two)],
+       files: [await list(one), await list(two)],
+       bytes: new TextDecoder().decode(await IOUtils.read(PathUtils.join(folder(one), "figure.pdf"))),
+       notes: one.messages.filter(m => m.role === "note").map(m => m.text),
+       errors: [one, two].flatMap(c => c.messages.filter(m => m.role === "error").map(m => m.text)),
+       attached: one.messages.filter(m => m.role === "user").map(m => m.attached ?? null),
+       readers: A.pdfReaders(),
+       reads: one.messages.filter(m => m.role === "tool").map(m => [m.step, m.status]),
+     };
+     A.reset(one);
+     await A.chatFolders;
+     out.reset = [await IOUtils.exists(folder(one)), await IOUtils.exists(folder(two))];
+     A.forget(two);
+     await A.chatFolders;
+     out.closed = await IOUtils.exists(folder(two));
+     return out;`
+  );
+  assert.deepEqual(result.errors, []);
+  const [one, two] = result.folders;
+  assert.deepEqual(requests(gemini.log, "session/new").map(params => params.cwd), [one, two], "each chat's session starts in its own folder");
+
+  // The files, each in its chat's folder, as the PDF's bytes.
+  assert.deepEqual(result.files, [
+    ["AGENTS.md", "GEMINI.md", "figure-2.pdf", "figure.pdf", "scan.pdf"],
+    ["AGENTS.md", "GEMINI.md", "two.pdf"],
+  ]);
+  assert.equal(result.bytes, "%PDF-1.4 https://papers.example/a/figure.pdf");
+
+  // What Gemini hears: the text, which names the file, and never a PDF in the prompt.
+  const prompts = requests(gemini.log, "session/prompt");
+  const sent = question => {
+    const params = prompts.find(p => p.prompt.some(block => block.type === "text" && block.text.includes(question)));
+    assert.ok(params, `${question} reached Gemini`);
+    return params.prompt.filter(block => block.type === "resource").map(block => block.resource);
+  };
+  const read = name => `The PDF itself is ./${name} in your folder: read it with read_file to see its figures and scanned pages.`;
+  assert.ok(prompts.every(p => p.prompt.every(block => !block.resource?.blob)), "no PDF in a prompt");
+  assert.deepEqual(sent("ONE figure"), [
+    {
+      uri: "https://papers.example/a/figure.pdf",
+      mimeType: "text/plain",
+      text: `Title: Paper\nURL: https://papers.example/a/figure.pdf\nPDF text, pages 1-2 of 2\n${read("figure.pdf")}\n\n[page 1]\nTEXT OF https://papers.example/a/figure.pdf`,
+    },
+  ]);
+  assert.deepEqual(sent("ONE again"), [], "a PDF goes once");
+  assert.ok(sent("ONE other")[0].text.includes(read("figure-2.pdf")), "another PDF of that name keeps apart");
+  assert.equal(
+    sent("ONE scan")[0].text,
+    "Title: Paper\nURL: https://papers.example/scan\nA PDF of 1 page with no text: its pages are images (a scan?). The PDF itself is ./scan.pdf in your folder: read it with read_file to see them."
+  );
+  const long = sent("ONE long")[0].text;
+  assert.match(long, /\nPDF text, pages 1-31 of 31\n\n/);
+  assert.ok(!long.includes("The PDF itself"), "a longer PDF goes as its text");
+  assert.ok(sent("TWO")[0].text.includes(read("two.pdf")));
+
+  // The chat's notes: only the longer PDF's, on what Gemini can't see.
+  assert.deepEqual(result.notes, ["This PDF is too long to send whole (31 pages; up to 30), so Gemini sees its text only, not its figures or scanned pages."]);
+  const attached = { kind: "pdf", truncated: false, update: false };
+  assert.deepEqual(result.attached, [attached, null, null, attached, attached, attached]);
+  // Gemini's read of it shows by the file's name, not agy's path to it.
+  assert.deepEqual(result.reads, [["Read figure.pdf", "completed"]]);
+  assert.deepEqual(result.readers, ["Gemini"], "the agents a Codex note suggests");
+
+  // The folder goes with its chat: as it starts over, and as its tab closes.
+  assert.deepEqual(result.reset, [false, true]);
+  assert.equal(result.closed, false);
+});
+
 test("a new chat's agent: the user's last pick, else config.json's default when it may run, else Claude Code; a fallback isn't kept as a pick", async () => {
   // config.json here: { default: "codex", agents: { claude, codex } }.
   const r = await chrome(

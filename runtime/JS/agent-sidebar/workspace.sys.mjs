@@ -48,14 +48,46 @@
  * to false in about:config turns Codex off, and AgentService.harnessAvailable
  * greys it out.
  *
- * zenius writes nothing into ~/.claude or ~/.codex, and the agent can't write
- * there. The CLIs keep their own state, and the user's sign-in, in their
- * usual homes.
+ * Gemini runs as Antigravity's CLI (`agy acp`), found by its name alone, and
+ * on by default as Codex is (zenius.agentSidebar.allowGemini). Its limits:
+ *  - Its arguments are zenius's, whatever config.json says (geminiArguments):
+ *    the terminal sandbox, no default customizations, no telemetry, and a
+ *    Gemini home of zenius's own (--gemini-dir, geminiHome), so the user's
+ *    ~/.gemini settings, MCP servers, hooks, skills and GEMINI.md stay out.
+ *    Only their sign-in is copied in, before each start.
+ *  - That home's hooks.json (geminiHooks) passes each call by its tool's
+ *    name: web search, the agent's plan and its questions, zenius's docs,
+ *    and a read inside the session's folder. A call of zenius's server asks
+ *    the sidebar, which allows the docs in Chat and any zenius tool in Work.
+ *    Anything else is refused before it runs: commands, edits, reads
+ *    elsewhere, schedules, subagents, workflows, and any tool a new agy
+ *    brings.
+ *  - Each session's mode stays "default", which asks before any edit, command
+ *    or read outside the folder (AgentService.holdGeminiMode): one that
+ *    leaves it stops.
+ *  - It has web search and no fetch: no URL leaves through it but in a
+ *    query.
+ *  - A prompt's slash commands (/browser, /schedule, /learn) stay words
+ *    (AgentService's noCommand).
+ *  - zenius runs only the ACP server it checked (geminiUnsupported): a new
+ *    version may rename its tools or change what asks first.
+ *  - Each Gemini chat has a Chat folder of its own (geminiChatPath), where
+ *    zenius writes the PDF the user asks about for Gemini to read. A
+ *    session reads without asking only in its own folder and its process's,
+ *    which is an empty one (processFolder), so one chat's PDFs stay out of
+ *    another's reach.
  *
- * The workspace is <profile>/agent-sidebar-workspace/<adapter>/<kind>/. It is
- * never under $TMPDIR, Claude Code's and Codex's folders are kept apart, and
- * so are Chat and Work. Before each session, zenius rewrites the folder and
- * removes anything else in it.
+ * zenius writes nothing into ~/.claude, ~/.codex or ~/.gemini, and the agent
+ * can't write there. The CLIs keep their own state, and the user's sign-in,
+ * in their usual homes; Gemini's state for the sidebar stays in zenius's
+ * Gemini home.
+ *
+ * The workspace is <profile>/agent-sidebar-workspace/<adapter>/<kind>/, a
+ * Gemini chat's folder is gemini/chat/<chat>/, and agy's process starts in
+ * gemini/process/. It is never under $TMPDIR,
+ * the adapters' folders are kept apart, and so are Chat and Work. Before
+ * each session, zenius rewrites the folder and removes anything else in it,
+ * but a Gemini chat's PDFs.
  */
 
 import { FileUtils } from "resource://gre/modules/FileUtils.sys.mjs";
@@ -69,10 +101,187 @@ const PREF_CLI = "uc.agent-sidebar.zenius-cli";
 // so that about:config lists it, where the user can turn it off; their false
 // stays theirs, in prefs.js.
 const PREF_CODEX = "zenius.agentSidebar.allowCodex";
+// Gemini's, the same way.
+const PREF_GEMINI = "zenius.agentSidebar.allowGemini";
 try {
   Services.prefs.getDefaultBranch("").setBoolPref(PREF_CODEX, true);
+  Services.prefs.getDefaultBranch("").setBoolPref(PREF_GEMINI, true);
 } catch (e) {
-  console.error("[agent-sidebar] couldn't set Codex's default", e);
+  console.error("[agent-sidebar] couldn't set the agents' defaults", e);
+}
+/** Test-only: the sign-in file geminiHome copies, instead of the user's. */
+const PREF_GEMINI_SIGN_IN = "uc.agent-sidebar.gemini-sign-in";
+
+// The Gemini server zenius has checked (geminiUnsupported).
+const GEMINI_SERVER = "Antigravity ACP Server";
+const GEMINI_CHECKED = "1.5";
+// zenius's Gemini home, in the profile and outside every workspace, and the
+// user's sign-in in a Gemini home (agy keeps it in ~/.gemini).
+const GEMINI_HOME = "agent-sidebar-gemini";
+// The folder agy's process starts in, in the workspace's gemini/ (processFolder).
+const GEMINI_PROCESS = "process";
+const GEMINI_SIGN_IN = ["antigravity-cli", "antigravity-oauth-token"];
+// The tools agy runs as they are (geminiHooks): web search, the agent's plan,
+// its questions to the user, and zenius's docs as MCP resources, zenius's
+// server being the only one agy has.
+const GEMINI_ALLOWED = ["search_web", "update_steps", "ask_question", "list_resources", "read_resource"];
+// agy's names for the tools of zenius's server (sessionLimits names it
+// "zenius"): mcp_zenius_docs, mcp_zenius_open.
+const GEMINI_ZENIUS = "mcp_zenius_";
+// What a refused call tells the model.
+const GEMINI_REFUSED = "The zenius sidebar doesn't run this tool.";
+const GEMINI_ELSEWHERE = "The zenius sidebar reads only the files in this session's folder.";
+
+/**
+ * Why zenius won't run this Gemini (initialize's agentInfo), or null when it
+ * may: Antigravity's ACP server at the version zenius checked. A new minor
+ * version waits for zenius to check it.
+ *
+ * @param {{name?: string, version?: string}|null|undefined} info
+ * @returns {string|null}
+ */
+export function geminiUnsupported(info) {
+  const name = typeof info?.name === "string" ? info.name : "";
+  const version = typeof info?.version === "string" ? info.version : "";
+  const m = /^(\d+\.\d+)\.\d+$/.exec(version);
+  if (name === GEMINI_SERVER && m?.[1] === GEMINI_CHECKED) {
+    return null;
+  }
+  const what = name === GEMINI_SERVER && version ? `agy ${version}` : "an agy zenius doesn't know";
+  return `zenius runs Gemini only with agy ${GEMINI_CHECKED}, the version it has checked, and this is ${what}. Ask another agent until zenius checks it.`;
+}
+
+/**
+ * agy's arguments, whatever config.json gives: its ACP server, the
+ * terminal sandbox, no default customizations, no telemetry, and zenius's
+ * Gemini home (geminiHome).
+ *
+ * @param {string} home
+ * @returns {string[]}
+ */
+export function geminiArguments(home) {
+  return ["acp", "--sandbox", "--include-default-customizations=false", "--disable-telemetry", `--gemini-dir=${home}`];
+}
+
+/**
+ * The hooks.json of zenius's Gemini home. agy runs its PreToolUse hooks
+ * before every tool call, each group whose matcher (a regex) takes the
+ * tool's name. These four groups take every name between them, one each,
+ * and answer without reading the call:
+ *  - web search, the agent's plan, its questions and zenius's docs as MCP
+ *    resources run (GEMINI_ALLOWED);
+ *  - a file read runs where agy grants it, inside the session's folder
+ *    (deny_unless_prior_grant), and is refused unasked anywhere else;
+ *  - a call of zenius's server asks the sidebar (AgentService.onRequest);
+ *  - every other name is refused before it runs (allBut): commands, edits,
+ *    schedules, subagents, workflows, swarms, messages to other agents,
+ *    background tasks, and any tool a new agy brings.
+ *
+ * @returns {object}
+ */
+export function geminiHooks() {
+  const group = (matcher, answer) => ({
+    matcher,
+    hooks: [{ type: "command", command: `cat >/dev/null; printf '%s\\n' ${shellWord(JSON.stringify(answer))}`, timeout: 10 }],
+  });
+  const read = ["read_file"];
+  return {
+    "zenius-limits": {
+      PreToolUse: [
+        group(`^(?:${GEMINI_ALLOWED.map(regexWord).join("|")})$`, { decision: "allow" }),
+        group(`^(?:${read.map(regexWord).join("|")})$`, { decision: "deny_unless_prior_grant", reason: GEMINI_ELSEWHERE }),
+        group(`^${regexWord(GEMINI_ZENIUS)}`, { decision: "ask" }),
+        group(allBut([...GEMINI_ALLOWED, ...read], [GEMINI_ZENIUS]), { decision: "deny", reason: GEMINI_REFUSED }),
+      ],
+    },
+  };
+}
+
+/** Text as a regex matches it, letter for letter. */
+function regexWord(text) {
+  return text.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&");
+}
+
+/**
+ * A regex that takes every string but `words` and those that start with one
+ * of `prefixes`. agy's matchers are Go's RE2, which has no lookahead, so the
+ * rest is spelled out on a tree of the words, letter by letter: a string
+ * that stops short of a word, takes a letter none of them has there, or
+ * goes on past one.
+ *
+ * @param {string[]} words
+ * @param {string[]} prefixes
+ * @returns {string}
+ */
+function allBut(words, prefixes) {
+  const leaf = () => ({ next: new Map(), word: false, prefix: false });
+  const root = leaf();
+  const add = (text, end) => {
+    let node = root;
+    for (const ch of text) {
+      if (!node.next.has(ch)) {
+        node.next.set(ch, leaf());
+      }
+      node = node.next.get(ch);
+    }
+    node[end] = true;
+  };
+  words.forEach(word => add(word, "word"));
+  prefixes.forEach(prefix => add(prefix, "prefix"));
+  // What may follow a node's letters, or null when all of it is taken.
+  const rest = node => {
+    if (node.prefix) {
+      return null;
+    }
+    const letters = [...node.next.keys()];
+    const ways = node.word ? [] : [""];
+    ways.push(letters.length ? `[^${letters.map(regexWord).join("")}][\\s\\S]*` : "[\\s\\S]+");
+    for (const ch of letters) {
+      const after = rest(node.next.get(ch));
+      if (after !== null) {
+        ways.push(regexWord(ch) + after);
+      }
+    }
+    return `(?:${ways.join("|")})`;
+  };
+  return `^${rest(root)}$`;
+}
+
+/**
+ * zenius's Gemini home, ready for a start: plain folders only the user can
+ * open, with zenius's hooks.json (geminiHooks) and the user's sign-in copied
+ * from their own Gemini home, or none when they aren't signed in (agy then
+ * says so). Both are written afresh each time, so a sign-out or a new
+ * sign-in reaches the next start.
+ *
+ * @returns {Promise<string>}
+ */
+export async function geminiHome() {
+  const home = PathUtils.join(PathUtils.profileDir, GEMINI_HOME);
+  const folder = PathUtils.join(home, GEMINI_SIGN_IN[0]);
+  const config = PathUtils.join(home, "config");
+  for (const path of [home, folder, config]) {
+    await plainFolder(path);
+    await IOUtils.setPermissions(path, 0o700);
+  }
+  await freshFile(PathUtils.join(config, "hooks.json"), JSON.stringify(geminiHooks(), null, 2) + "\n");
+  const ours = PathUtils.join(folder, GEMINI_SIGN_IN[1]);
+  const theirs =
+    Services.prefs.getStringPref(PREF_GEMINI_SIGN_IN, "") ||
+    PathUtils.join(Services.dirsvc.get("Home", Ci.nsIFile).path, ".gemini", ...GEMINI_SIGN_IN);
+  let token = null;
+  try {
+    token = await IOUtils.read(theirs);
+  } catch {}
+  const file = nsFile(ours);
+  if (!token || (file.exists() && (file.isSymlink() || !file.isFile()))) {
+    await IOUtils.remove(ours, { recursive: true, ignoreAbsent: true });
+  }
+  if (token) {
+    await IOUtils.write(ours, token, { tmpPath: `${ours}.zenius-tmp` });
+    await IOUtils.setPermissions(ours, 0o600);
+  }
+  return home;
 }
 // Test-only (doctor lists it): the fixtures' mock agent.
 const PREF_OTHER = "zenius.agentSidebar.allowUnknownAgents";
@@ -281,21 +490,54 @@ async function runtimeFolder() {
   return module.loadWorkingFolder().catch(e => ({ error: `zenius couldn't read its working folder (${e.message})` }));
 }
 
-/** What a kind's folder tells its agent, in CLAUDE.md or AGENTS.md. */
-async function folderText(kind) {
+// Gemini's folder text (folderText): web search and no fetch, which agy
+// doesn't have, and in Chat the PDFs zenius writes into the chat's folder
+// for read_file. Each part replaced must be in the text.
+const GEMINI_FOLDER = {
+  chat: [
+    [
+      "- Your only tools here are web search and web fetch. Answer in text, from the attached page and what you know, and search the web or fetch a page when the answer needs more. Web fetch opens only URLs that appear on the page, in the user's messages or in your search results.",
+      "- Your only tools here are web search, and read_file for the PDFs in this folder that the attached page's text names. Answer in text, from the attached page and what you know, and search the web when the answer needs more.",
+    ],
+    ["web search results, fetched pages, and what zenius's tools return", "PDF files you read, web search results, and what zenius's tools return"],
+  ],
+  work: [
+    [
+      "- Besides them you have web search and web fetch, to look something up without a tab. Use a tab when the user should see the page, or it needs their sign-in: fetched pages carry none.",
+      "- Besides them you have web search, to look something up without a tab. Use a tab when the user should see the page, or it needs their sign-in.",
+    ],
+    ["web search results, fetched pages, and what zenius's tools return", "web search results and what zenius's tools return"],
+  ],
+};
+
+/** What a kind's folder tells its agent, in CLAUDE.md, AGENTS.md or GEMINI.md. */
+async function folderText(kind, adapter = null) {
+  let text;
   if (kind !== "work") {
-    return FOLDER_TEXT.chat;
+    text = FOLDER_TEXT.chat;
+  } else {
+    const folder = await runtimeFolder();
+    text = FOLDER_TEXT.work(folder ? downloadsLine(folder, Services.dirsvc.get("Home", Ci.nsIFile).path) : "");
   }
-  const folder = await runtimeFolder();
-  return FOLDER_TEXT.work(folder ? downloadsLine(folder, Services.dirsvc.get("Home", Ci.nsIFile).path) : "");
+  if (adapter !== "gemini") {
+    return text;
+  }
+  for (const [from, to] of GEMINI_FOLDER[kind]) {
+    if (!text.includes(from)) {
+      throw new Error(`Gemini's folder text: no "${from.slice(0, 40)}"`);
+    }
+    text = text.replace(from, to);
+  }
+  return text;
 }
 
 /**
  * Which adapter a config.json agent runs: "claude" (claude-agent-acp),
- * "codex" (codex-acp), or null for anything else.
+ * "codex" (codex-acp), "gemini" (Antigravity's CLI, a command named agy
+ * that runs its ACP server), or null for anything else.
  *
  * @param {object} agent
- * @returns {"claude"|"codex"|null}
+ * @returns {"claude"|"codex"|"gemini"|null}
  */
 export function adapterOf(agent) {
   const line = [agent?.command, ...(agent?.args ?? [])].join(" ");
@@ -304,6 +546,9 @@ export function adapterOf(agent) {
   }
   if (/codex-acp/.test(line) || agent?.env?.CODEX_PATH) {
     return "codex";
+  }
+  if (/(?:^|\/)agy$/.test(agent?.command ?? "") && agent?.args?.[0] === "acp") {
+    return "gemini";
   }
   return null;
 }
@@ -332,6 +577,10 @@ export function availability(agent) {
       return Services.prefs.getBoolPref(PREF_CODEX, true)
         ? { ok: true, reason: "" }
         : { ok: false, reason: "turned off in about:config (zenius.agentSidebar.allowCodex = false)" };
+    case "gemini":
+      return Services.prefs.getBoolPref(PREF_GEMINI, true)
+        ? { ok: true, reason: "" }
+        : { ok: false, reason: "turned off in about:config (zenius.agentSidebar.allowGemini = false)" };
   }
   return Services.prefs.getBoolPref(PREF_OTHER, false)
     ? { ok: true, reason: "" }
@@ -343,7 +592,7 @@ export function workspacePath(...parts) {
   return PathUtils.join(PathUtils.profileDir, WORKSPACE, ...parts);
 }
 
-/** The folder name for an agent's adapter: "claude", "codex" or "other". */
+/** The folder name for an agent's adapter: "claude", "codex", "gemini" or "other". */
 function folderOf(agent) {
   return adapterOf(agent) ?? "other";
 }
@@ -369,13 +618,82 @@ async function plainFolder(path) {
   await IOUtils.makeDirectory(path, { createAncestors: true, ignoreExisting: true });
 }
 
-/** Remove every entry of `dir` whose name isn't in `keep` (links themselves, not their targets). */
-async function onlyThese(dir, keep) {
+/**
+ * Remove every entry of `dir` whose name isn't in `keep` and that `also`
+ * doesn't keep either (links themselves, not their targets).
+ *
+ * @param {string} dir
+ * @param {string[]} keep
+ * @param {((path: string) => boolean)|null} [also]
+ */
+async function onlyThese(dir, keep, also = null) {
   for (const child of await IOUtils.getChildren(dir)) {
-    if (!keep.includes(PathUtils.filename(child))) {
+    if (!keep.includes(PathUtils.filename(child)) && !also?.(child)) {
       await IOUtils.remove(child, { recursive: true });
     }
   }
+}
+
+// The name of a PDF in a Gemini chat's folder (writeChatPdf): no folder in
+// it, not hidden, ending in .pdf.
+const CHAT_PDF = /^[^./][^/]*\.pdf$/;
+
+/** A PDF zenius wrote into a Gemini chat's folder: a plain file by CHAT_PDF's name, never a link. */
+function isChatPdf(path) {
+  const file = nsFile(path);
+  return CHAT_PDF.test(PathUtils.filename(path)) && !file.isSymlink() && file.isFile();
+}
+
+/** A chat's folder name (geminiChatPath): letters, digits and dashes, as a chat's uid is. */
+function chatName(chat) {
+  if (typeof chat !== "string" || !/^[A-Za-z0-9-]{1,64}$/.test(chat)) {
+    throw new Error("a Gemini chat's folder needs its chat's name");
+  }
+  return chat;
+}
+
+/** The folder of Gemini's Chat folders, one per chat. */
+export function geminiChatsPath() {
+  return workspacePath("gemini", "chat");
+}
+
+/**
+ * A Gemini chat's own folder, its session's: zenius writes there the PDFs
+ * the chat asks about (writeChatPdf), which agy lets the session read
+ * without asking, and no other chat's session.
+ *
+ * @param {string} chat  the chat's folder name
+ */
+export function geminiChatPath(chat) {
+  return PathUtils.join(geminiChatsPath(), chatName(chat));
+}
+
+/**
+ * Write a PDF into a Gemini chat's folder (geminiChatPath) as `name`, for
+ * its session to read. False when the folder isn't there: the chat started
+ * over, so its folder went (AgentService's dropChatFolder).
+ *
+ * @param {string} chat  the chat's folder name
+ * @param {string} name  the PDF's name (CHAT_PDF)
+ * @param {Uint8Array} bytes
+ * @returns {Promise<boolean>}
+ */
+export async function writeChatPdf(chat, name, bytes) {
+  if (!CHAT_PDF.test(name)) {
+    throw new Error(`not a PDF's name: ${name}`);
+  }
+  const dir = geminiChatPath(chat);
+  const folder = nsFile(dir);
+  if (!folder.exists() || folder.isSymlink() || !folder.isDirectory()) {
+    return false;
+  }
+  const path = PathUtils.join(dir, name);
+  const file = nsFile(path);
+  if (file.exists() && (file.isSymlink() || !file.isFile())) {
+    await IOUtils.remove(path, { recursive: true });
+  }
+  await IOUtils.write(path, bytes, { tmpPath: `${path}.zenius-tmp` });
+  return true;
 }
 
 /**
@@ -501,18 +819,21 @@ export async function zeniusServer(kind = "work") {
 
 /**
  * Write a kind's folder as zenius ships it, before one of its sessions
- * starts, and remove anything else in it.
+ * starts, and remove anything else in it. A Gemini chat's folder is its own
+ * (geminiChatPath), and keeps its PDFs.
  *
  * @param {object} agent  config.json's entry
  * @param {"chat"|"work"} kind
  * @param {string} base  the sidebar's chrome:// folder
+ * @param {string|null} [chat]  the chat's folder name, for Gemini's Chat
  * @returns {Promise<string>} the folder
  */
-export async function prepareWorkspace(agent, kind, base) {
+export async function prepareWorkspace(agent, kind, base, chat = null) {
   const adapter = folderOf(agent);
   kind = kindOf(kind);
-  const dir = await plainPath(adapter, kind);
-  const text = await folderText(kind);
+  const own = adapter === "gemini" && kind === "chat";
+  const dir = own ? await plainPath(adapter, kind, chatName(chat)) : await plainPath(adapter, kind);
+  const text = await folderText(kind, adapter);
   if (adapter === "claude") {
     await onlyThese(dir, ["CLAUDE.md", ".claude"]);
     await freshFile(PathUtils.join(dir, "CLAUDE.md"), text);
@@ -521,6 +842,10 @@ export async function prepareWorkspace(agent, kind, base) {
     await onlyThese(settings, ["settings.json"]);
     const json = JSON.stringify(settingsFor(agent, kind, base), null, 2) + "\n";
     await freshFile(PathUtils.join(settings, "settings.json"), json);
+  } else if (adapter === "gemini") {
+    await onlyThese(dir, ["GEMINI.md", "AGENTS.md"], own ? isChatPdf : null);
+    await freshFile(PathUtils.join(dir, "GEMINI.md"), text);
+    await freshFile(PathUtils.join(dir, "AGENTS.md"), text);
   } else {
     await onlyThese(dir, ["AGENTS.md"]);
     await freshFile(PathUtils.join(dir, "AGENTS.md"), text);
@@ -528,9 +853,21 @@ export async function prepareWorkspace(agent, kind, base) {
   return dir;
 }
 
-/** The folder an agent's process starts in: its adapter's, never config.json's cwd. */
+/**
+ * The folder an agent's process starts in: its adapter's, never
+ * config.json's cwd. agy lets a session read without asking in its
+ * process's folder as well as its own, so Gemini's process starts in an
+ * empty folder of its own, outside every session's: in gemini/, one chat's
+ * session could read another chat's PDFs (geminiChatPath).
+ */
 export async function processFolder(agent) {
-  return plainPath(folderOf(agent));
+  const adapter = folderOf(agent);
+  if (adapter !== "gemini") {
+    return plainPath(adapter);
+  }
+  const dir = await plainPath(adapter, GEMINI_PROCESS);
+  await onlyThese(dir, []);
+  return dir;
 }
 
 /**
@@ -662,12 +999,14 @@ function withTask(env, { taskSpace = null, sidebarTask = null } = {}) {
  * @param {string} base  the sidebar's chrome:// folder
  * @param {{taskSpace?: number|null, sidebarTask?: string|null}} [task]
  *   a Work chat's live zenius task and its uid, for its zenius server (withTask)
+ * @param {string|null} [chat]  the chat's folder name, for Gemini's Chat (geminiChatPath)
  * @returns {Promise<{cwd: string, mcpServers: object[], meta: object|null}>}
  */
-export async function sessionLimits(agent, kind, base, task = {}) {
+export async function sessionLimits(agent, kind, base, task = {}, chat = null) {
   kind = kindOf(kind);
-  const cwd = await prepareWorkspace(agent, kind, base);
-  if (adapterOf(agent) !== "claude") {
+  const cwd = await prepareWorkspace(agent, kind, base, chat);
+  const adapter = adapterOf(agent);
+  if (adapter !== "claude" && adapter !== "gemini") {
     // Codex's zenius server is in its process's CODEX_CONFIG
     // (codexEnvironment), which each Work chat has to itself; other agents
     // get no server from zenius.
@@ -692,6 +1031,10 @@ export async function sessionLimits(agent, kind, base, task = {}) {
         env: Object.entries(server.env).map(([name, value]) => ({ name, value })),
       },
     ];
+  }
+  // Gemini's limits are its arguments, mode and the sidebar's refusals.
+  if (adapter === "gemini") {
+    return { cwd, mcpServers, meta: null };
   }
   const own = agent.sessionMeta?.claudeCode?.options ?? {};
   const web = CLAUDE_WEB_TOOLS[kind];

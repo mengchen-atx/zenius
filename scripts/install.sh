@@ -458,12 +458,29 @@ drop_workspace() {
   fi
 }
 
+# zenius's Gemini home: the sidebar makes it in the profile for agy
+# (--gemini-dir), with a copy of the user's Gemini sign-in and agy's own
+# session files. Nothing else uses it, so uninstall takes it out as it takes
+# the workspace, after a backup. The user's own Gemini folder stays as it is.
+GEMINI_HOME=$PROFILE/agent-sidebar-gemini
+drop_gemini_home() {
+  exists "$GEMINI_HOME" || return 0
+  backup_once "$GEMINI_HOME"
+  run rm -rf "$GEMINI_HOME"
+  if ((DRY)); then
+    say "  would remove the sidebar's Gemini home, $GEMINI_HOME, keeping it in the backup"
+  else
+    say "  removed the sidebar's Gemini home, $GEMINI_HOME (kept in $BACKUP)"
+  fi
+}
+
 # What uninstall removes besides the runtime and the DNS pref, before the DNS
 # pref's restore, which then finds user.js as it ends up.
 drop_leftovers() {
   drop_zenius_prefs
   drop_staging
   drop_workspace
+  drop_gemini_home
   drop_loader
 }
 
@@ -1030,6 +1047,11 @@ uninstall() {
     fi
     if exists "$WORKSPACE"; then
       say "zenius isn't in $PROFILE any more; removing the sidebar's agent workspace it left"
+      drop_leftovers
+      return
+    fi
+    if exists "$GEMINI_HOME"; then
+      say "zenius isn't in $PROFILE any more; removing the sidebar's Gemini home it left"
       drop_leftovers
       return
     fi

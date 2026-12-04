@@ -5,7 +5,8 @@
  *   GetPageText   the page's text as the user sees it (#visibleText), with
  *                 the text it lays out where the user can't see it marked as
  *                 hidden, and the links the user can see (#links). In
- *                 Firefox's PDF viewer this is the PDF's text, page by page.
+ *                 Firefox's PDF viewer this is the PDF's text, page by page,
+ *                 and the PDF itself when the parent asks for it (`file`).
  *
  * Nothing here runs until the parent asks.
  */
@@ -17,6 +18,10 @@ const PDF_BATCH = 8;
 // How long pdf.js gets to open a PDF. The parent stops waiting sooner
 // (pageOf); this only ends the wait here.
 const PDF_OPEN_MS = 30000;
+// How long the PDF's file may take to finish loading, after its text: one
+// that takes longer goes as its text alone, well before the parent stops
+// waiting for the read.
+const PDF_FILE_MS = 10000;
 // The parts of a page that belong to the site rather than to the page: its
 // navigation, and the header and footer of the whole page. The header and
 // footer of an article or section stay (#isSitePart).
@@ -126,10 +131,11 @@ export class AgentSidebarChild extends JSWindowActorChild {
   }
 
   /**
-   * @param {{maxChars?: number, kind?: "html"|"pdf"}} options  kind: what the
-   *   parent saw the document as (pageOf)
+   * @param {{maxChars?: number, kind?: "html"|"pdf", file?: {pages: number, bytes: number}|null}} options
+   *   kind: what the parent saw the document as (pageOf). file: a PDF with
+   *   at most these pages and bytes comes with its file too (#pdfFile).
    */
-  async #pageText({ maxChars = 120000, kind = "html" }) {
+  async #pageText({ maxChars = 120000, kind = "html", file = null }) {
     const win = this.contentWindow;
     if (!win || !this.document) {
       return null;
@@ -140,7 +146,7 @@ export class AgentSidebarChild extends JSWindowActorChild {
     if (kind === "pdf" && this.document.contentType === "application/pdf") {
       const viewer = Cu.waiveXrays(win).PDFViewerApplication;
       if (viewer) {
-        return this.#pdfText(viewer, maxChars);
+        return this.#pdfText(viewer, maxChars, file);
       }
     }
     return this.#htmlText(maxChars);
@@ -163,7 +169,7 @@ export class AgentSidebarChild extends JSWindowActorChild {
     }
   }
 
-  async #pdfText(viewer, maxChars) {
+  async #pdfText(viewer, maxChars, file) {
     const opened = await Promise.race([
       Promise.resolve(viewer.initializedPromise).then(() => true),
       new Promise(resolve => setTimeout(() => resolve(false), PDF_OPEN_MS)),
@@ -175,6 +181,8 @@ export class AgentSidebarChild extends JSWindowActorChild {
     const pages = pdf.numPages;
     let text = "";
     let pagesRead = 0;
+    // Whether any page has text: a scan's pages are pictures.
+    let hasText = false;
     for (let first = 1; first <= pages && text.length < maxChars; first += PDF_BATCH) {
       const numbers = [];
       for (let n = first; n < first + PDF_BATCH && n <= pages; n++) {
@@ -186,16 +194,50 @@ export class AgentSidebarChild extends JSWindowActorChild {
           break;
         }
         pagesRead++;
+        hasText ||= !!pageText;
         text += `\n\n[page ${pagesRead}]\n${pageText}`;
       }
     }
-    return {
+    const info = {
       kind: "pdf",
       text: text.trim().slice(0, maxChars),
       pages,
       pagesRead,
       truncated: text.length > maxChars || pagesRead < pages,
+      hasText,
     };
+    if (file && pages <= file.pages) {
+      Object.assign(info, await this.#pdfFile(pdf, file.bytes));
+    }
+    return info;
+  }
+
+  /**
+   * The PDF's file as the viewer has it: its size (`bytes`), and the file
+   * itself, base64 (`data`), when it has at most `maxBytes`. Neither when
+   * it doesn't finish loading in time: the agent then gets its text alone.
+   * pdf.js has it whole once it has loaded (getDownloadInfo), so a large
+   * one is never copied.
+   */
+  async #pdfFile(pdf, maxBytes) {
+    try {
+      const loaded = await Promise.race([
+        Promise.resolve(pdf.getDownloadInfo()),
+        new Promise(resolve => setTimeout(() => resolve(null), PDF_FILE_MS)),
+      ]);
+      const length = loaded ? Cu.waiveXrays(loaded).length : 0;
+      if (!(length > 0)) {
+        return {};
+      }
+      if (length > maxBytes) {
+        return { bytes: length };
+      }
+      // Encoded where the bytes are, so they cross as one string.
+      const data = Cu.waiveXrays(await pdf.getData());
+      return data.byteLength <= maxBytes ? { bytes: data.byteLength, data: data.toBase64() } : { bytes: data.byteLength };
+    } catch {
+      return {};
+    }
   }
 
   async #pdfPageText(pdf, number) {
